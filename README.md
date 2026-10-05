@@ -80,8 +80,6 @@ FACEBOOK_PAGE_ID=your_facebook_page_id
 FACEBOOK_ACCESS_TOKEN=your_facebook_page_access_token
 FACEBOOK_GRAPH_URL=https://graph.facebook.com/v21.0
 
-# WhatsApp session name (default: property-session)
-WHATSAPP_SESSION=property-session
 
 # Environment
 NODE_ENV=development
@@ -230,3 +228,9 @@ property-post/
 ## 📄 License
 
 ISC License
+
+---
+
+## 🙏 Acknowledgments
+
+This project uses [Baileys](https://github.com/whiskeysockets/Baileys) for WhatsApp connection and authentication.
