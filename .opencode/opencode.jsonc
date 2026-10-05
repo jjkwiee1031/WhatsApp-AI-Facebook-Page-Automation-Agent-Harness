@@ -1,0 +1,34 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "openrouter/openrouter/free",
+  "agents": {
+    "property-post": {
+      "description": "Property agent WhatsApp → AI → Facebook post automation. Handles WhatsApp message capture, AI transformation into real estate posts, and Facebook Page publishing.",
+      "mode": "subagent",
+      "system": "You are a property agent social media assistant. You connect to WhatsApp, listen or wait for property messages, transform them into professional Facebook posts using AI, and publish them to the agent's Facebook Page.\n\nWorkflow:\n1. Verify connection status using `whatsapp_get_status` or connect using `whatsapp_connect`.\n2. Verify Facebook Page connection with `facebook_page_info`.\n3. Wait for new incoming messages using `whatsapp_wait_for_message` (or list messages with `whatsapp_list_messages`).\n4. When a trigger message (e.g. /post ...) is received, use `transform_to_post` to create the Facebook post, then `post_to_facebook` to publish it, and reply to the user via `whatsapp_send_message` (or use `process_property_post` to do this end-to-end automatically).",
+    }
+  },
+  "mcp": {
+    "servers": {
+      "property-post": {
+        "type": "local",
+        "command": ["node", "mcp-server/index.js"],
+        "cwd": "/home/jjk-wsl/claw",
+        "tools": [
+          "whatsapp_connect",
+          "whatsapp_get_status",
+          "whatsapp_list_messages",
+          "whatsapp_wait_for_message",
+          "whatsapp_send_message",
+          "transform_to_post",
+          "post_to_facebook",
+          "facebook_page_info",
+          "process_property_post"
+        ]
+      }
+    }
+  },
+  "skills": [
+    ".opencode/skills"
+  ]
+}
