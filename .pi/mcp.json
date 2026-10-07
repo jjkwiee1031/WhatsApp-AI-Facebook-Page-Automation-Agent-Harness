@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "property-post": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["mcp-server/index.js"],
+      "description": "WhatsApp -> AI -> Facebook property posts (connect, transform, publish)"
+    }
+  }
+}

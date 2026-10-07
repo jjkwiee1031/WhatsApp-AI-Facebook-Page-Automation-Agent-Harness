@@ -99,14 +99,15 @@ server.tool(
       }
 
       const result = await whatsapp.connect(15000);
-      let asciiQr = "";
+
+      let qrAscii = "";
       if (result.hasQr && whatsapp.getQRCode()) {
         try {
           qrcode.generate(whatsapp.getQRCode(), { small: true }, (ascii) => {
-            asciiQr = ascii;
+            qrAscii = ascii;
           });
         } catch {
-          asciiQr = whatsapp.getQRCode();
+          qrAscii = whatsapp.getQRCode();
         }
       }
 
@@ -117,13 +118,9 @@ server.tool(
             text: JSON.stringify(
               {
                 ...result,
-                ...(asciiQr
-                  ? {
-                      qrAscii: asciiQr,
-                      instruction:
-                        "Scan this QR code in WhatsApp on your phone (Linked devices -> Link a device).",
-                    }
-                  : {}),
+                qrAscii: qrAscii,
+                instruction:
+                  "Scan this QR code in WhatsApp on your phone (Linked devices -> Link a device).",
               },
               null,
               2
