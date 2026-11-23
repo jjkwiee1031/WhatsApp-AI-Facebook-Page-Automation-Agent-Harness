@@ -1,245 +1,177 @@
-# 🏡 Property Post Agent
+# Property Post Agent
 
-> **WhatsApp → AI Copywriting → Facebook Page Publishing Automation for Real Estate Agents**
+> WhatsApp → LLM copywriting → Facebook Page publishing pipeline for real estate agents.
 
-Property Post Agent is an automated social media pipeline designed specifically for real estate professionals. Send a brief property description or listing notes over WhatsApp, and the agent automatically transforms it into engaging, formatted Facebook posts complete with emojis, property highlights, pricing, calls-to-action, and hashtags—then publishes it directly to your Facebook Page feed.
+## Summary
+
+An event-driven automation pipeline: it listens for WhatsApp messages, uses an LLM to turn raw property notes into formatted Facebook posts, and publishes them to a Facebook Page via the Meta Graph API. An MCP server also exposes the whole pipeline as tools for AI agents.
+
+I designed and implemented the entire system end-to-end: the WhatsApp transport layer (Baileys), the LLM integration, the Facebook Graph API client, the orchestration pipeline, and the MCP tool server.
+
+AI models / APIs: Google Gemini (via the OpenAI-compatible endpoint in `generativelanguage.googleapis.com`), with a switchable OpenRouter fallback (`openai/gpt-4o-mini`); Meta Graph API v21.0 for publishing.
 
 ---
 
-## ⚡ Architecture & Workflow
+## Overview
+
+Real estate agents already describe listings to clients over WhatsApp. This project turns that habit into a publishing workflow: send a message like
+
+```
+/post Modern 3BR condo at KLCC, 1200 sqft, fully furnished, asking RM850k
+```
+
+and the agent replies in-chat, generates a structured Facebook post (hook → property details → call to action → hashtags), publishes it to the connected Facebook Page, and reports the post ID back over WhatsApp.
+
+From an AI engineering perspective, the interesting parts are:
+
+- **LLM as a text-transformation service** — a domain-tuned system prompt with Facebook-specific constraints (2200-char limit, hashtag policy, structure) rather than a chatbot.
+- **Provider abstraction** — one OpenAI SDK client, two providers (Gemini, OpenRouter), switched by environment variable with a sensible key-based fallback chain.
+- **MCP server** — the same pipeline is exposed as 9 MCP tools, so AI agents (OpenCode, Claude Desktop) can drive WhatsApp status, message inspection, transformation, and publishing programmatically.
+- **Unattended transport** — Baileys session persistence with exponential-backoff reconnection, so the pipeline survives restarts without rescanning QR codes.
+
+## Key Features
+
+- WhatsApp trigger messages (`/post`, `/facebook`, `/fb`, `!post`, `@post`) extracted and routed through the pipeline
+- LLM copywriting with a real-estate-specific system prompt (structure, tone, emoji/hashtag policy, Facebook length limit)
+- Facebook Page publishing via Graph API `/feed` endpoint, with optional image URL support (`/photos` upload also implemented)
+- WhatsApp replies at each stage: acknowledgment → preview → post ID / failure reason
+- Persistent multi-file WhatsApp auth (`whatsapp-sessions/`) with auto-reconnect and configurable backoff
+- In-memory per-chat message cache (bounded, 500 messages) for inspection
+- MCP server exposing 9 tools: `whatsapp_connect`, `whatsapp_get_status`, `whatsapp_list_messages`, `whatsapp_wait_for_message`, `whatsapp_send_message`, `transform_to_post`, `post_to_facebook`, `facebook_page_info`, `process_property_post`
+- Provider switching (`gemini` ↔ `openrouter`) purely via `.env`
+
+## Architecture
 
 ```mermaid
 flowchart LR
-    A[📱 WhatsApp Message\n/post 3BR condo...] --> B[🤖 Property Post Agent]
-    B --> C[✨ AI Engine\nGemini / OpenRouter]
-    C -->|Optimized Facebook Copy| B
-    B --> D[📘 Meta Graph API\nFacebook Page Feed]
-    B -->|Confirmation Status| A
+    A["WhatsApp\n(mobile device)"] <-->|"Baileys socket\n(multi-file auth state)"| B["WhatsAppService\n(EventEmitter)"]
+    B -->|"trigger message"| C["Pipeline\n(pipeline.js)"]
+    C -->|"listing text"| D["AI Layer\n(ai.js)\nOpenAI SDK → Gemini / OpenRouter"]
+    D -->|"formatted post"| C
+    C -->|"message"| E["Facebook Client\n(facebook.js)\nGraph API /feed"]
+    E -->|"post ID / error"| C
+    C -->|"status updates"| B
+    F["MCP Server\n(mcp-server/index.js)"] --> B
+    F --> D
+    F --> E
+    G["config.js\n(.env loader + validation)"] -.-> C
+    G -.-> D
+    G -.-> E
 ```
 
----
+Components:
 
-## 🚀 Key Features
+- **`src/whatsapp.js`** — `WhatsAppService`, an `EventEmitter` wrapping Baileys. Handles QR pairing, session persistence (`useMultiFileAuthState`), reconnection with exponential backoff (1.5s → 30s), disconnect-reason classification, and a bounded in-memory message cache. Deliberately free of MCP registration so both the CLI and MCP server reuse it.
+- **`src/ai.js`** — LLM calls through the OpenAI SDK against a configurable `baseURL`. Two functions: post transformation (temperature 0.7, max 1500 tokens) and an optional property-photo image-prompt generator.
+- **`src/facebook.js`** — thin Axios client over Graph API: `postToPageFeed`, `uploadPhoto`, `getPageInfo`, each returning structured `{ success, postId | error }` results.
+- **`src/pipeline.js`** — orchestration: prefix extraction → acknowledgment → AI transform → optional publish → WhatsApp confirmation. `autoPublish: false` gives preview-only mode.
+- **`src/config.js`** — centralized `.env` loading with provider resolution, key/model fallback chains, and startup validation of required variables.
+- **`mcp-server/index.js`** — MCP server (`@modelcontextprotocol/sdk`) registering the 9 tools over the same services.
+- **No database** — state is the Baileys multi-file auth store on disk plus an in-memory message cache. This is honest single-user tooling, not a multi-tenant service.
 
-* **Multi-Provider AI Engine**: Switch between **Google Gemini** (via OpenAI compatibility endpoint) and **OpenRouter** directly in `.env`.
-* **Real Estate Copywriting Optimization**: Formats raw listing notes into high-converting posts featuring hooks, key specifications, pricing, calls-to-action, emojis, and hashtags.
-* **Dual Execution Modes**:
-  * **Interactive Terminal CLI (`npm start`)**: Standalone runner with live terminal QR generation and operational commands.
-  * **Model Context Protocol Server (`npm run mcp`)**: Full MCP server exposing 9 specialized tools to integrate with OpenCode, Claude Desktop, or AI coding agents.
-* **Persistent WhatsApp Session**: Multi-file auth storage (`whatsapp-sessions/`) powered by `@whiskeysockets/baileys` ensures automatic reconnection without rescanning.
-* **Flexible Trigger Prefixes**: Recognizes `/post`, `/facebook`, `/fb`, `!post`, and `@post`.
-* **Quick CLI Publisher**: Includes standalone testing scripts (`scripts/post.js`, `scripts/gemini.js`) to generate and publish posts directly from the shell.
+## Technology Stack
 
----
+| Category | Technology |
+|---|---|
+| Language | JavaScript (Node.js ≥ 18, ES modules) |
+| AI models | Google Gemini (default `gemini-3.8-flash`), OpenRouter (`openai/gpt-4o-mini`) |
+| AI integration | `openai` SDK against OpenAI-compatible endpoints |
+| Agent protocol | Model Context Protocol (`@modelcontextprotocol/sdk`) |
+| Messaging | `@whiskeysockets/baileys` (WhatsApp Web protocol), `qrcode-terminal` |
+| Backend / HTTP | Axios (Graph API), Node `EventEmitter` |
+| Logging | `pino` + `pino-pretty` |
+| External APIs | Meta Graph API v21.0, Google Generative Language API, OpenRouter API |
+| Storage | Filesystem (Baileys multi-file auth state); no database |
 
-## 📋 Prerequisites
+## How It Works
 
-* **Node.js**: `v18.0.0` or higher
-* **WhatsApp Account**: Personal or WhatsApp Business on a mobile phone
-* **Facebook Page**: Admin access with a Meta Graph API Page Access Token (`pages_manage_posts`, `pages_read_engagement`)
-* **AI Provider API Key**:
-  * [Google AI Studio (Gemini)](https://aistudio.google.com/) **OR**
-  * [OpenRouter](https://openrouter.ai/keys)
+1. **Startup** — `src/index.js` validates config, optionally verifies the Facebook Page token, then starts `WhatsAppService`. First run prints a terminal QR code; later runs resume the saved session.
+2. **Trigger detection** — incoming WhatsApp messages are emitted as `message` events; the pipeline checks for a trigger prefix and strips it.
+3. **Acknowledgment** — the agent immediately replies `🤖 Creating your Facebook post...`.
+4. **LLM transformation** — the listing text is sent with the real-estate system prompt through the OpenAI SDK to the configured provider; the response is the post body only.
+5. **Preview** — the generated post is sent back over WhatsApp as a preview.
+6. **Publishing** — `postToFacebook` posts to `{GRAPH_URL}/{PAGE_ID}/feed`. Success/failure is returned as a structured result.
+7. **Confirmation** — WhatsApp receives `✅ Posted to Facebook! Post ID: <id>` or the failure reason.
 
----
+MCP mode runs the same services behind tool calls instead of the CLI event loop, so an AI agent can call `process_property_post` directly. Note: WhatsApp allows only one active socket per session — run `npm start` *or* the MCP server, not both.
 
-## 🛠️ Installation & Setup
+## Screenshots / Demonstration
 
-### 1. Clone & Install Dependencies
+Screenshots not yet captured. Planned: terminal QR pairing, WhatsApp preview → confirmation exchange, and the resulting Facebook post. Placeholders intentionally left empty rather than fabricated.
+
+## Setup and Usage
+
+### 1. Install
+
 ```bash
-git clone https://github.com/your-username/property-post.git
-cd property-post
 npm install
 ```
 
-### 2. Configure Environment Variables
-Copy `.env.example` to `.env`:
+### 2. Configure
+
 ```bash
 cp .env.example .env
 ```
 
-Edit `.env` with your credentials:
 ```ini
-# AI Provider: 'gemini' or 'openrouter'
+# AI provider: 'gemini' or 'openrouter'
 AI_PROVIDER=gemini
 
-# Google Gemini Configuration
-GEMINI_API_KEY=your_gemini_api_key_here
+# Gemini (OpenAI-compatible endpoint)
+GEMINI_API_KEY=...            # from https://aistudio.google.com/
 GEMINI_MODEL=gemini-3.8-flash
 
-# OpenRouter Configuration (Alternative)
-OPENROUTER_API_KEY=your_openrouter_api_key_here
+# OpenRouter alternative
+OPENROUTER_API_KEY=...
 OPENROUTER_MODEL=openai/gpt-4o-mini
 
-# Meta Facebook Graph API
-FACEBOOK_PAGE_ID=your_facebook_page_numeric_id
-FACEBOOK_ACCESS_TOKEN=your_facebook_page_access_token
+# Facebook Page
+FACEBOOK_PAGE_ID=<numeric page id>
+FACEBOOK_ACCESS_TOKEN=<page token with pages_manage_posts, pages_read_engagement>
 FACEBOOK_GRAPH_URL=https://graph.facebook.com/v21.0
 
-# Environment
+# Optional
+WHATSAPP_SESSION=default
+BAILEYS_LOG_LEVEL=silent
 NODE_ENV=development
 ```
 
----
+### 3. Pair WhatsApp (once)
 
-## 📱 WhatsApp First-Time Setup
-
-> [!IMPORTANT]
-> **Complete QR Link in the Terminal First (`npm start`)**
-> 
-> WhatsApp authentication credentials are saved locally to `whatsapp-sessions/`. Link your WhatsApp device once in the terminal before starting the MCP server or running automated agents:
-> 
-> 1. Launch the interactive runner:
->    ```bash
->    npm start
->    ```
-> 2. Scan the terminal QR code in WhatsApp: **Settings → Linked Devices → Link a Device**.
-> 3. Once `✅ WhatsApp connected` appears, type `quit` to exit cleanly.
-> 
-> Any subsequent launch (`npm start` or `npm run mcp`) will resume this saved session automatically.
-
-> [!WARNING]
-> **Single Active Connection Constraint**:
-> WhatsApp strictly allows only **one active socket connection** per session. Do not run `npm start` and the MCP agent simultaneously with the same session folder, or WhatsApp will terminate one connection with error `440 Connection Replaced`.
-
----
-
-## 💻 Usage Modes
-
-### Mode 1: Interactive Terminal Runner
-Run the standalone runner daemon:
 ```bash
-npm start
+npm start          # scan the terminal QR: Settings → Linked Devices → Link a Device
 ```
 
-Available terminal commands:
-* `status` — View current WhatsApp socket connection status.
-* `qr` — Re-render the terminal QR code if pairing.
-* `help` — Show available commands.
-* `quit` — Disconnect cleanly while keeping auth credentials.
+The session persists in `whatsapp-sessions/<name>/`; delete that directory to reset.
 
-**Workflow in Action:**
-Send a message to your linked number or trigger chat:
-```text
-/post Modern 3BR Condominium at KLCC, 1200 sqft, high floor, fully furnished, asking RM850k negotiable
-```
-1. 🤖 Automatic WhatsApp reply: `Creating your Facebook post...`
-2. ✨ AI creates structured, engaging social media copy.
-3. 📘 Automatically posts to your Facebook Page feed.
-4. ✅ WhatsApp confirmation: `Posted to Facebook! Post ID: <post-id>`
+### 4. Run
 
----
-
-### Mode 2: Model Context Protocol (MCP) Server
-Run the MCP server to give AI agents (e.g., OpenCode, Claude Desktop) direct programmatic control:
 ```bash
-npm run mcp
+npm start          # interactive runner (status / qr / help / quit)
+npm run mcp        # MCP server for AI agents
+npm run dev        # watch mode
+
+# Manual one-off post without WhatsApp
+node scripts/post.js "2BR condo in Bukit Bintang, 800 sqft, RM650k"
+node scripts/gemini.js   # verify AI provider config
 ```
 
-#### Available MCP Tools:
-| MCP Tool | Purpose |
-| :--- | :--- |
-| `whatsapp_connect` | Connects to WhatsApp; restores saved session or outputs QR code |
-| `whatsapp_get_status` | Checks socket connection status, user details, and pairing state |
-| `whatsapp_list_messages` | Inspects recent incoming messages with chat filtering |
-| `whatsapp_wait_for_message` | Waits for incoming WhatsApp trigger messages with configurable timeout |
-| `whatsapp_send_message` | Sends WhatsApp replies and status updates |
-| `transform_to_post` | Converts raw property text into formatted Facebook copy using AI |
-| `post_to_facebook` | Publishes text and optional image URLs to the Facebook Page |
-| `facebook_page_info` | Verifies Facebook Page connection and token validity |
-| `process_property_post` | Runs full pipeline: AI copy + Facebook publish + WhatsApp confirmation |
+### Facebook token notes
 
----
+Use a **Page** access token (not a user token) with `pages_manage_posts` and `pages_read_engagement`. Error code 190 means an expired token; error #200 means missing permissions.
 
-### Mode 3: Manual CLI Posting Script
-Preview and publish a post directly from the command line without WhatsApp:
-```bash
-node scripts/post.js "New listing: 2BR condo in Bukit Bintang, 800 sqft, RM650k"
-```
+## Engineering Decisions
 
-Verify your Gemini configuration:
-```bash
-node scripts/gemini.js
-```
+- **OpenAI SDK as a universal LLM client.** Gemini exposes an OpenAI-compatible endpoint, so one client and one message schema cover both providers. Switching providers is a config change, not a code change — and `config.js` resolves a key from either provider as a fallback.
+- **EventEmitter transport layer, no framework.** Baileys is wrapped in a plain `EventEmitter` with named events (`qr`, `ready`, `message`, `error`). Both the CLI and the MCP server subscribe to the same interface, keeping transport and orchestration decoupled.
+- **Structured results instead of exceptions across service boundaries.** Facebook calls return `{ success, postId | error }`; the pipeline decides how to surface failures to the user over WhatsApp.
+- **Bounded in-memory message cache.** Recent messages are cached per-JID with a 500-message cap — enough for inspection tools without taking on a history-store dependency or a database.
+- **Reconnection with classified disconnect reasons.** Baileys `DisconnectReason` codes drive restart-vs-stop decisions, with exponential backoff (1.5s → 30s) and a manual-stop flag to prevent reconnect loops after intentional shutdown.
+- **MCP as a second front-end, not a rewrite.** The MCP server registers tools that delegate to the same `WhatsAppService` / AI / Facebook modules, so agent-driven and human-driven usage share one code path.
 
----
+## Known Limitations
 
-## 🎯 Trigger Prefixes
-
-The listener detects and processes messages starting with:
-* `/post <listing details>`
-* `/facebook <listing details>`
-* `/fb <listing details>`
-* `!post <listing details>`
-* `@post <listing details>`
-
----
-
-## 📁 Project Structure
-
-```text
-property-post/
-├── .env.example              # Environment variables template
-├── .gitignore                # Protects secrets & sessions from git
-├── package.json              # Dependencies and run scripts
-├── AGENTS.md                 # Agent instructions and system overview
-├── .opencode/
-│   ├── opencode.jsonc        # OpenCode agent & MCP configuration
-│   └── skills/
-│       ├── property-post/    # Skill instructions & reference examples
-│       └── meta-guideline/   # Meta Graph API reference documentation
-├── src/
-│   ├── index.js              # Standalone terminal runner & CLI
-│   ├── config.js             # Configuration loader (Gemini, OpenRouter, FB)
-│   ├── ai.js                 # AI copywriting engine
-│   ├── facebook.js           # Facebook Graph API client
-│   ├── whatsapp.js           # Baileys WhatsApp client & connection manager
-│   └── pipeline.js           # End-to-end automation pipeline
-├── mcp-server/
-│   └── index.js              # Model Context Protocol (MCP) server
-└── scripts/
-    ├── post.js               # CLI script for one-off manual posts
-    └── gemini.js             # Lightweight Gemini API test utility
-```
-
----
-
-## 🔧 Troubleshooting & FAQ
-
-### 1. WhatsApp Connection Issues
-* **Error `440 Connection Replaced`**: WhatsApp limits each session to a single active socket. Ensure only one process (`npm start` or the MCP server) runs at a time.
-* **Corrupted or Expired Session**: Delete the `whatsapp-sessions/` directory and run `npm start` to generate a fresh QR code:
-  ```bash
-  rm -rf whatsapp-sessions/
-  npm start
-  ```
-* **Garbled QR Code**: Expand your terminal window width or ensure your terminal emulator supports UTF-8 characters.
-
-### 2. Facebook Graph API & Token Issues
-* **OAuthException: Error validating access token (Code 190)**: The Facebook Page Access Token has expired. Generate a long-lived page token via [Meta Graph API Explorer](https://developers.facebook.com/tools/explorer/) and update `FACEBOOK_ACCESS_TOKEN` in `.env`.
-* **Insufficient Permissions (#200)**: Verify your Page Access Token includes `pages_manage_posts` and `pages_read_engagement` permissions.
-* **Invalid Page ID**: Ensure `FACEBOOK_PAGE_ID` is the numeric page ID (found in Page Transparency settings), not a personal user ID or custom vanity username.
-
-### 3. AI Generation Failures
-* **Gemini `403 Forbidden` / Quota Exceeded**: Verify your Google AI Studio API key in `.env` is valid and quota is available. Test it via `node scripts/gemini.js`.
-* **Switching AI Providers**: Toggle between `AI_PROVIDER=gemini` and `AI_PROVIDER=openrouter` in `.env` without modifying application code.
-
----
-
-## 🔒 Security Best Practices
-
-* **Never commit `.env` or `whatsapp-sessions/`**: These contain private API keys and WhatsApp cryptographic pairing data. Both are ignored in `.gitignore`.
-* **Minimal Token Privileges**: Grant Facebook tokens only the minimum required permissions (`pages_manage_posts`, `pages_read_engagement`).
-* **Session Reset**: Delete `whatsapp-sessions/` at any time to sever linked device access.
-
----
-
-## 📄 License
-
-ISC License
-
----
-
-## 🙏 Acknowledgments
-
-Built with [Baileys](https://github.com/whiskeysockets/Baileys) for WhatsApp Web protocol connectivity.
+- Single-user, single-session design (WhatsApp one-socket constraint); not built for concurrent tenants.
+- No persistence beyond the auth store — message history and post logs are not stored.
+- Text-only posts in the main pipeline; image posting exists in `facebook.js` but isn't wired into the WhatsApp flow yet.
+- LLM output isn't validated before publishing (length/format are enforced by prompt only).
