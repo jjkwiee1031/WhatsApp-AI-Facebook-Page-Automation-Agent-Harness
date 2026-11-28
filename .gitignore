@@ -11,6 +11,7 @@ node_modules/
 # WhatsApp session credentials & keys
 whatsapp-sessions/
 baileys-auth/
+.pi/whatsapp_auth/
 
 # Logs
 logs
