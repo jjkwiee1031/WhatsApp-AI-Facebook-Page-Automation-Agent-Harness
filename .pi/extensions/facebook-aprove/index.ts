@@ -1,8 +1,9 @@
 /**
  * Property Approve Extension for Pi Agent
  *
- * `/approve` publishes the most recent property post draft (sent via whatsapp_send with a
- * "DRAFT" prefix) directly to the Facebook Page — no LLM turn involved.
+ * `/approve` asks which platform to publish the most recent property post draft (sent via
+ * whatsapp_send with a "DRAFT" prefix) to, then hands it to that platform's publisher in src/
+ * — no LLM turn involved.
  *
  * Draft lookup: scans the session branch backwards for the last whatsapp_send tool call
  * whose message starts with "DRAFT" AND contains the explicit end marker
@@ -14,6 +15,13 @@
 export const DRAFT_END_MARKER = "<<<END OF DRAFT>>>";
 
 import { postToFacebook } from "../../../src/facebook.js";
+import { postToThreads } from "../../../src/threads.js";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Repo root anchored to this file, so drafts land in the project regardless of cwd.
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 interface ToolCallBlock {
 	type: "toolCall";
@@ -21,7 +29,7 @@ interface ToolCallBlock {
 	arguments: Record<string, unknown>;
 }
 
-function extractLastDraft(
+function extractLastDraft(entries: any[]): string | null {
 	for (let i = entries.length - 1; i >= 0; i--) {
 		const entry = entries[i];
 		if (entry.type !== "message") continue;
@@ -42,11 +50,55 @@ function extractLastDraft(
 	return null;
 }
 
+function pad(n: number): string {
+	return String(n).padStart(2, "0");
+}
+
+// Local time on purpose: toISOString() would file late-evening drafts under tomorrow.
+function dateStamp(d: Date): string {
+	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function timeStamp(d: Date): string {
+	return `${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
+
+async function saveDraftToMarkdown(body: string): Promise<string> {
+	const now = new Date();
+	const stamp = dateStamp(now);
+	const dir = join(REPO_ROOT, "draft", stamp);
+	const file = join(dir, `draft-${stamp}-${timeStamp(now)}.md`);
+	await mkdir(dir, { recursive: true });
+	await writeFile(file, body.endsWith("\n") ? body : `${body}\n`, "utf8");
+	return file;
+}
+
+
+/**
+ * Ask which platform to publish to, then run the matching publisher from src/.
+ * Returns null when the dialog is cancelled or reports an unknown platform.
+ */
+async function selectPlatforms(
+	ctx: any,
+	body: string,
+): Promise<{ platform: string; result: { success: boolean; postId?: string; error?: unknown } } | null> {
+	const choice = await ctx.ui.select("Choose a platform:", ["Facebook", "Threads"]);
+
+	switch (choice) {
+		case "Facebook":
+			return { platform: "Facebook", result: await postToFacebook(body) };
+		case "Threads":
+			return { platform: "Threads", result: await postToThreads(body) };
+		default:
+			return null;
+	}
+}
+
 export default function propertyApproveExtension(pi: {
 	registerCommand: (name: string, def: { description: string; handler: (args: string, ctx: any) => Promise<void> }) => void;
 }): void {
 	pi.registerCommand("approve", {
-		description: "Publish the last property post draft to the Facebook Page (usage: /approve)",
+		description: "Publish the last property post draft to the chosen platform (usage: /approve)",
 		handler: async (_args, ctx) => {
 			let draft: string | null = null;
 			try {
@@ -64,13 +116,27 @@ export default function propertyApproveExtension(pi: {
 				return;
 			}
 
-			ctx.ui.notify("Publishing draft to Facebook Page...", "info");
-			const result = await postToFacebook(draft);
+			try {
+				const saved = await saveDraftToMarkdown(draft);
+				ctx.ui.notify(`Draft saved: ${saved}`, "info");
+			} catch (err: any) {
+				ctx.ui.notify(`Draft save failed (continuing to publish): ${err?.message ?? err}`, "error");
+			}
+
+			const picked = await selectPlatforms(ctx, draft);
+			if (!picked) {
+				ctx.ui.notify("No platform selected — nothing published.", "warning");
+				return;
+			}
+
+			ctx.ui.notify(`Publishing draft to ${picked.platform}...`, "info");
+			const result = picked.result;
 			if (result.success) {
-				ctx.ui.notify(`✅ Published to Facebook. Post ID: ${result.postId}`, "info");
+				ctx.ui.notify(`✅ Published to ${picked.platform}. Post ID: ${result.postId}`, "info");
 			} else {
-				ctx.ui.notify(`❌ Facebook publish failed: ${result.error}`, "error");
+				ctx.ui.notify(`❌ ${picked.platform} publish failed: ${result.error}`, "error");
 			}
 		},
 	});
 }
+

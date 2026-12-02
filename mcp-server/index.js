@@ -1,5 +1,5 @@
 /**
- * Facebook-only MCP server: publishes property posts to a Facebook Page.
+ * MCP server for property posts: publishes to a Facebook Page and to Threads.
  *
  * The WhatsApp transport is handled by the pi extension (.pi/extensions/whatsapp-pi).
  * This server only exposes the publishing lower-half.
@@ -9,6 +9,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { postToFacebook, uploadPhoto, getPageInfo } from '../src/facebook.js';
+import { postToThreads } from '../src/threads.js';
 import config from '../src/config.js';
 
 const server = new McpServer({
@@ -61,5 +62,20 @@ server.tool(
   }
 );
 
+server.tool(
+  'post_to_threads',
+  'Publish a formatted post to Threads, with optional image URL (max 500 chars)',
+  {
+    message: z.string().describe('Post body text (max 500 chars — Threads hard limit)'),
+    image_url: z.string().optional().describe('Optional public image URL to attach'),
+  },
+  async ({ message, image_url }) => {
+    const result = await postToThreads(message, image_url || null);
+    return {
+      content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+    };
+  }
+);
+
 await server.connect(new StdioServerTransport());
-console.error('property-post MCP server (facebook-only) running on stdio');
+console.error('property-post MCP server (facebook + threads) running on stdio');

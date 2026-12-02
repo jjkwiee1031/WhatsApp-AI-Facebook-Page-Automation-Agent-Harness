@@ -1,7 +1,7 @@
 {
   "name": "property-post",
   "version": "2.0.0",
-  "description": "WhatsApp -> Pi extension -> Facebook property posts for real estate agents",
+  "description": "WhatsApp -> Pi extension -> Facebook/Threads property posts for real estate agents",
   "type": "module",
   "main": "mcp-server/index.js",
   "scripts": {
