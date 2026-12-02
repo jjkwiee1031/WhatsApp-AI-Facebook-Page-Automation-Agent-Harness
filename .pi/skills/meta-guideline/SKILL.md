@@ -8,6 +8,8 @@ description: This guide explains how to create, publish, and update a post, and 
 
 This guide assumes you have read the [Overview](https://developers.facebook.com/documentation/pages-api/overview)
 
+In the requests below, `{version}` is the Graph API version — substitute the one your project pins in `.env`.
+
 For a person who can perform tasks on the page, you will need to implement Facebook Login to ask for the following permissions and receive a Page access token:
 
 * `pages_manage_engagement`
@@ -48,7 +50,7 @@ To publish a post to a Page, send a `POST` request to the `/page_id/feed` endpoi
 *Formatted for readability. Replace **bold, italics values**, such as **page_id**, with your values.*
 
 ```curl
-curl -X POST "https://graph.facebook.com/v25.0/page_id/feed" \
+curl -X POST "https://graph.facebook.com/{version}/page_id/feed" \
      -H "Content-Type: application/json" \
      -d '{
            "message":"your_message_text",
@@ -107,7 +109,7 @@ To publish a photo to a Page, send a `POST` request to the `/page_id/photos` end
 *Formatted for readability. Replace **bold, italics values**, such as **page_id**, with your values.*
 
 ```curl
-curl -X POST "https://graph.facebook.com/v25.0/page_id/photos" \
+curl -X POST "https://graph.facebook.com/{version}/page_id/photos" \
      -H "Content-Type: application/json" \
      -d '{
            "url":"path_to_photo",
@@ -135,7 +137,7 @@ To get a list of Page posts, send a `GET` request to the `/page_id/feed` endpoin
 *Formatted for readability. Replace **bold, italics values**, such as **page_id**, with your values.*
 
 ```curl
-curl -i -X GET "https://graph.facebook.com/v25.0/page_id/feed"
+curl -i -X GET "https://graph.facebook.com/{version}/page_id/feed"
 ```
 
 On success, your app receives the following JSON response with an array of objects that include the post ID, the time the post was created, and the content for the post, for each post on your Page:
@@ -172,7 +174,7 @@ To update a Page post, send a `POST` request to the `/page_post_id` endpoint wit
 *Formatted for readability. Replace **bold, italics values**, such as **page_post_id**, with your values.*
 
 ```curl
-curl -X POST "https://graph.facebook.com/v25.0/page_post_id" \
+curl -X POST "https://graph.facebook.com/{version}/page_post_id" \
      -H "Content-Type: application/json" \
      -d '{
            "message":"I am updating my Page post",
@@ -200,7 +202,7 @@ To delete a Page post, send a `DELETE` request to the `/page_post_id` endpoint w
 *Formatted for readability. Replace **bold, italics values**, such as **page_post_id**, with your values.*
 
 ```
-curl -i -X DELETE "https://graph.facebook.com/v25.0/page_post_id"
+curl -i -X DELETE "https://graph.facebook.com/{version}/page_post_id"
 ```
 
 On success, your app receives the following JSON response with `success` set to `true`:

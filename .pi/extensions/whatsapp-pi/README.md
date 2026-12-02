@@ -69,18 +69,21 @@ To link your phone to the Pi agent:
 The LLM agent has access to 1 focused WhatsApp tool:
 
 #### `whatsapp_send`
-Send a text or media message to a recipient:
+Send a text or media message to your own Note-to-Self chat:
 
 ```json
 {
-  "to": "+1234567890",
+  "to": "me",
   "message": "Hello from Pi Agent!",
   "mediaPath": "/path/to/image.png",
   "caption": "Quarterly summary report"
 }
 ```
 
-*Recipient formats supported: phone numbers (e.g. `+1 (555) 123-4567`, `1234567890`), JIDs (`1234567890@s.whatsapp.net`), or groups (`12345-6789@g.us`).*
+*`to` must be `me` (or `myself`). Sending is hard-restricted to your own Note-to-Self chat: any
+other phone number, JID, or group is rejected with a "self-only" error, and incoming relay is
+likewise limited to self-chat. Phone-number JIDs are accepted only when they resolve to your own
+number; there is no contact or group messaging.*
 
 ## CLI Flags
 
