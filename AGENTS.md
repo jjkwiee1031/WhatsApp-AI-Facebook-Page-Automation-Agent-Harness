@@ -40,7 +40,8 @@ and bugs: [`.pi/progress.md`](.pi/progress.md). Meta API references:
 - `.env` is gitignored and holds **live** Facebook and Threads tokens. Never commit or echo it.
 - Never open a second Baileys connection on `.pi/whatsapp_auth/` while pi is running: concurrent
   `saveCreds` truncates `creds.json` and forces a QR re-pair.
-- WhatsApp traffic is self-chat only. `whatsapp_send` takes `to: "me"`.
+- WhatsApp traffic is self-chat only. `whatsapp_send` has no target argument — every send goes to
+  your own Note-to-Self chat, so there is no other chat or contact to reach by accident.
 - `/approve` accepts only a `whatsapp_send` message starting with `DRAFT` **and** containing
   `<<<END OF DRAFT>>>`; the body between the header line and the marker is what gets published.
 - Agent-sent WhatsApp messages are tagged `[AI] ` at send time (`markAgent()` in `index.ts`), so the

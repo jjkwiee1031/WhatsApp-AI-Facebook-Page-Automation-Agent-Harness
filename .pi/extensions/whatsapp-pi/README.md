@@ -68,7 +68,7 @@ To link your phone to the Pi agent:
 | `/whatsapp connect` | Initialize connection and generate pairing QR code |
 | `/whatsapp status` | Show connection state, logged-in user, and relay mode |
 | `/whatsapp qr` | Open the interactive QR modal or re-display QR code |
-| `/whatsapp send <phone> <message>` | Send a quick message manually from the terminal |
+| `/whatsapp send <message>` | Send a quick untagged message from the terminal |
 | `/whatsapp mode [notify\|auto\|off]` | Change incoming message relay mode |
 | `/whatsapp disconnect` | Disconnect WhatsApp WebSocket session |
 | `/whatsapp clear` | Disconnect and delete saved session credentials from disk |
@@ -82,21 +82,17 @@ Send a text or media message to your own Note-to-Self chat:
 
 ```json
 {
-  "to": "me",
   "message": "Hello from Pi Agent!",
   "mediaPath": "/path/to/image.png",
   "caption": "Quarterly summary report"
 }
 ```
 
-*`to` must be `me` (or `myself`). Sending is hard-restricted to your own Note-to-Self chat: any
-other phone number, JID, or group is rejected with a "self-only" error, and incoming relay is
-likewise limited to self-chat. Phone-number JIDs are accepted only when they resolve to your own
-number; there is no contact or group messaging.*
-
-*Outgoing text and captions are tagged `[AI] ` (`markAgent()` in `index.ts`) so the chat distinguishes
+*Every agent-sent message is tagged `[AI] ` (`markAgent()` in `index.ts`) so the chat distinguishes
 agent replies from notes you typed on the phone. The tag is added at send time, so `message` — the
 argument `/approve` scans — stays exactly as passed.*
+
+*There is no recipient field: `whatsapp_send` can only write into your own Note-to-Self chat.*
 
 ## CLI Flags
 

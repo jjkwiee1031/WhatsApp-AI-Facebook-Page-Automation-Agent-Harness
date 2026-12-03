@@ -88,7 +88,7 @@ WhatsApp pairing: run `/whatsapp qr` inside pi and scan with the phone. Credenti
 | Step | Where | What happens |
 |---|---|---|
 | 1 | WhatsApp Note-to-Self | Send `/post <property note>` |
-| 2 | Pi agent + subagent | The main agent spawns `property-draft`; the child returns the draft; the parent relays it with `whatsapp_send(to: "me", ...)` |
+| 2 | Pi agent + subagent | The main agent spawns `property-draft`; the child returns the draft; the parent relays it with `whatsapp_send(message: ...)` |
 | 3 | Pi TUI or WhatsApp Note-to-Self | `/approve [facebook\|threads]` — archives the draft to `draft/`, echoes progress to the chat, then publishes |
 | 4 | `src/facebook.js` / `src/threads.js` | `POST /{PAGE_ID}/feed` on the Graph API, or Threads container + `threads_publish` |
 

@@ -17,7 +17,9 @@ WhatsApp → Pi agent → Facebook pipeline for a real estate agent:
 
 - `.pi/extensions/whatsapp-pi/` — WhatsApp↔Pi bridge (Baileys)
   - `index.ts` — orchestration: `whatsapp_send` tool, `/whatsapp` commands, relay modes
-    (notify/auto/off), `/post` and `/approve` triggers, status bar, libsignal noise filter
+    (notify/auto/off), `/post` and `/approve` triggers, status bar, libsignal noise filter. Its top
+    section is pure: `classifyTrigger`, `preview`, `statusBarLabel` and the chat-copy builders
+    (`*Notice`) — the wording of everything the extension says lives there, the handlers just call it
   - `client.ts` — Baileys socket manager + pure JID/text/media helpers; self-only policy
   - `components.ts` — TUI QR pairing modal
   - `post-template.md` — thin pointer injected on `/post` (has `{NOTE}` slot): spawn the drafting
@@ -48,7 +50,7 @@ WhatsApp (Note-to-Self)                    Pi TUI / main agent
                                      │        └─ draft text back (parent unchanged)
                                      ▼
               ◄── "⏳ Generating draft for: …" ── waSay() (no LLM turn)
-              ◄── parent forwards ── whatsapp_send(to: "me", ...) verbatim
+              ◄── parent forwards ── whatsapp_send(message: ...) verbatim
                                      │        └─► "✅ Draft ready. Reply /approve facebook or
                                      │             /approve threads." (sent by the tool)
               /approve [platform] ─► ok? ─┬─► Facebook: src/facebook.js ─► Graph API ─► Page feed

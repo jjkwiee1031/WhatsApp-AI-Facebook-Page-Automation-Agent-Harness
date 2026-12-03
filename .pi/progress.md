@@ -1,5 +1,36 @@
 # Progress Log — whatsapp-property
 
+## 2026-12-03 — `index.ts` cleanup: trigger classifier + one home for chat copy
+
+**Goal:** `index.ts` mixed wiring with copy and control flow: a 70-line `client.on("message")`
+handler branching inline on two regex/startsWith checks, the truncation rule written twice (and
+drifting — the relay copy re-implemented `preview()` plus a `[Media/Attachment]` fallback), and
+seven long reply literals built inline inside handlers.
+
+**Shipped (no behavior change):**
+- `classifyTrigger(text)` → `{ kind: "approve" | "post" | "relay" }`, holding the exact old
+  semantics (approve only on the anchored regex against `text.trim()`; post on `text.startsWith`;
+  everything else, including `/post` with no note and `/approve foo bar`, is relay).
+- `preview(text, fallback)` — one truncation rule, `PREVIEW_MAX = 60`; the relay path now passes
+  `MEDIA_PLACEHOLDER` instead of rebuilding the rule.
+- `statusBarLabel()` — the connected/cold label+colour decision, previously computed twice in
+  `updateStatus()`.
+- `qrPairingNotice` / `connectedNotice` / `generatingDraftNotice` / `incomingNotice` / `statusNotice`
+  / `DRAFT_READY_NOTICE` — every string the extension sends, in the file's pure top section,
+  next to the triggers that select it. Handlers are now one-line calls.
+
+**Rejected:** splitting into new modules (session-ui / triggers / commands). It needed a new
+importable seam to be worth it, and the user asked for in-file cleanup only; the pure top section
+is already the seam if that changes later.
+
+**Verified:** `node --experimental-strip-types --check`. String-literal multiset diffed old vs new
+(extracted from `git show HEAD:`): identical except the intended changes — the deduped
+`${}...`, the new `"approve"/"post"/"relay"` union literals, the `Pick<>` keys, and two type-level
+`"success"`/`"warning"` from the new return type. Behavior equivalence run against the pre-refactor
+expressions (copied from the old file) over the extracted real source: `preview` for every length
+0–70 on both paths, `classifyTrigger` on 25 inputs incl. empty/whitespace/`null`, `statusBarLabel`
+on 4 statuses × 4 user shapes → `EQUIVALENT — 0 diffs`. Live WhatsApp path not exercised.
+
 ## 2026-12-03 — `[AI]` tag separates agent messages from phone notes
 
 **Goal:** the Note-to-Self chat holds both the human's `/post` notes and the agent's replies, and

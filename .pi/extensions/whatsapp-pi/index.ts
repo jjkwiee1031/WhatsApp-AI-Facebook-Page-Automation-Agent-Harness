@@ -13,7 +13,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
-import { WhatsAppClient, type IncomingSelfMessage, type WhatsAppConnectionStatus } from "./client.ts";
+import { WhatsAppClient, NOT_CONNECTED_ERROR, type IncomingSelfMessage, type WhatsAppConnectionStatus } from "./client.ts";
 import { WhatsAppStatusComponent } from "./components.ts";
 import { approveLastDraft, parseApprovePlatform, DRAFT_END_MARKER } from "./approve.ts";
 
@@ -61,12 +61,86 @@ const STATUS_BAR_LABEL: Record<WhatsAppConnectionStatus, { text: string; color: 
 	disconnected: null,
 };
 
+// ── Pure helpers: trigger classification, chat copy, status label ──────────
+// Everything the extension says in the chat is built here, so the /post, /approve and relay
+// paths keep one wording and the handlers below stay wiring. No pi context, no client.
+
+const PREVIEW_MAX = 60;
+const MEDIA_PLACEHOLDER = "[Media/Attachment]";
+const DRAFT_READY_NOTICE = "✅ Draft ready. Reply /approve facebook or /approve threads.";
+
+function preview(text: string, fallback = ""): string {
+	if (!text) return fallback;
+	return text.length > PREVIEW_MAX ? `${text.slice(0, PREVIEW_MAX - 3)}...` : text;
+}
+
+type IncomingTrigger = { kind: "approve"; arg: string } | { kind: "post"; note: string } | { kind: "relay" };
+
+/** `/approve [platform]` publishes, `/post <note>` drafts; everything else is an ordinary note. */
+function classifyTrigger(text: string): IncomingTrigger {
+	const approve = APPROVE_TRIGGER.exec(text.trim());
+	if (approve) return { kind: "approve", arg: approve[1] ?? "" };
+	if (text.startsWith(POST_TRIGGER_PREFIX)) return { kind: "post", note: text.slice(POST_TRIGGER_PREFIX.length).trim() };
+	return { kind: "relay" };
+}
+
+type StatusView = { status: WhatsAppConnectionStatus; userName: string | null; userJid: string | null };
+
+/** Status-bar label for a connection status, or null when there is nothing to show. */
+function statusBarLabel(status: StatusView): { text: string; color: "success" | "warning" } | null {
+	if (status.status === "connected") {
+		return { text: `[WA: ${status.userName || status.userJid?.split("@")[0] || "connected"}]`, color: "success" };
+	}
+	return STATUS_BAR_LABEL[status.status];
+}
+
+function qrPairingNotice(): string {
+	return (
+		"### WhatsApp QR Code Pairing\n" +
+		"A pairing QR code was generated for your WhatsApp account.\n\n" +
+		"👉 **Type `/whatsapp qr`** to open the pairing screen and scan the QR code with WhatsApp on your phone (**Settings > Linked Devices > Link a Device**)."
+	);
+}
+
+function connectedNotice(account: { jid: string; name?: string }, relayMode: WhatsAppRelayMode): string {
+	return (
+		`✅ **WhatsApp Connected Successfully!**\n` +
+		`- **Account:** ${account.name || "WhatsApp User"}\n` +
+		`- **JID:** \`${account.jid}\`\n` +
+		`- **Relay Mode:** \`${relayMode}\`\n\n` +
+		`The agent can now send WhatsApp messages using the \`whatsapp_send\` tool.`
+	);
+}
+
+function generatingDraftNotice(note: string): string {
+	return (
+		`⏳ Generating draft for: ${preview(note)}\n` +
+		`I'll send the draft here — then reply /approve facebook or /approve threads.`
+	);
+}
+
+function incomingNotice(msg: Pick<IncomingSelfMessage, "text" | "chatJid" | "isGroup">): string {
+	return (
+		`📨 **WhatsApp Note to Self (${msg.isGroup ? "Group Chat" : "Self Chat"}):**\n` +
+		`- **Chat:** \`${msg.chatJid}\`\n\n` +
+		`> ${msg.text}\n\n` +
+		`*To respond back, call \`whatsapp_send(message: "...")\`.*`
+	);
+}
+
+function statusNotice(status: StatusView, relayMode: WhatsAppRelayMode): string {
+	return (
+		`**WhatsApp Status:**\n` +
+		`- **Connection:** ${status.status}\n` +
+		`- **User:** ${status.userName || "N/A"} (${status.userJid || "N/A"})\n` +
+		`- **Relay Mode:** \`${relayMode}\`\n` +
+		`- **Commands:** \`/whatsapp connect\`, \`/whatsapp qr\`, \`/whatsapp send\`, \`/whatsapp disconnect\`, \`/whatsapp clear\``
+	);
+}
+
 // ── LLM Tool Schema ────────────────────────────────────────────────────────
 
 const WhatsAppSendParamsSchema = Type.Object({
-	to: Type.String({
-		description: "Recipient — use 'me' (only your own Note-to-Self chat is allowed)",
-	}),
 	message: Type.String({
 		description: "Text message content to send",
 	}),
@@ -135,22 +209,13 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 			.catch((err: any) => safeNotify(`WhatsApp reply failed: ${err?.message ?? err}`, "warning"));
 	}
 
-	function preview(text: string): string {
-		return text.length > 60 ? `${text.slice(0, 57)}...` : text;
-	}
-
 	function updateStatus(ctx?: ExtensionContext): void {
 		const targetCtx = ctx ?? getSafeContext();
 		if (!targetCtx) return;
 
 		try {
-			const status = client.getStatus();
-			const label =
-				status.status === "connected"
-					? `[WA: ${status.userName || status.userJid?.split("@")[0] || "connected"}]`
-					: STATUS_BAR_LABEL[status.status]?.text;
-			const color = status.status === "connected" ? "success" : STATUS_BAR_LABEL[status.status]?.color ?? "warning";
-			targetCtx.ui.setStatus("whatsapp", label ? targetCtx.ui.theme.fg(color, label) : undefined);
+			const label = statusBarLabel(client.getStatus());
+			targetCtx.ui.setStatus("whatsapp", label ? targetCtx.ui.theme.fg(label.color, label.text) : undefined);
 		} catch {
 			currentContext = null;
 		}
@@ -165,14 +230,7 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 		lastQrShown = qr;
 		updateStatus();
 		safeNotify("WhatsApp QR code generated. Run '/whatsapp qr' to scan.", "warning");
-		safeFollowUp({
-			customType: "whatsapp-qr",
-			content:
-				"### WhatsApp QR Code Pairing\n" +
-				"A pairing QR code was generated for your WhatsApp account.\n\n" +
-				"👉 **Type `/whatsapp qr`** to open the pairing screen and scan the QR code with WhatsApp on your phone (**Settings > Linked Devices > Link a Device**).",
-			display: true,
-		});
+		safeFollowUp({ customType: "whatsapp-qr", content: qrPairingNotice(), display: true });
 	});
 
 	client.on("connected", ({ jid, name }) => {
@@ -181,12 +239,7 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 		safeNotify(`WhatsApp connected as ${name || jid}!`, "info");
 		safeFollowUp({
 			customType: "whatsapp-status",
-			content:
-				`✅ **WhatsApp Connected Successfully!**\n` +
-				`- **Account:** ${name || "WhatsApp User"}\n` +
-				`- **JID:** \`${jid}\`\n` +
-				`- **Relay Mode:** \`${relayMode}\`\n\n` +
-				`The agent can now send WhatsApp messages using the \`whatsapp_send\` tool.`,
+			content: connectedNotice({ jid, name }, relayMode),
 			display: true,
 		});
 	});
@@ -205,9 +258,10 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 		// the handler, so the trigger is a plain function call on the live context.
 		// `/approve facebook` / `/approve threads` skip the platform question (`say` echoes
 		// the publish steps back into this chat).
-		const approveMatch = APPROVE_TRIGGER.exec(msg.text?.trim() ?? "");
-		if (approveMatch) {
-			const arg = approveMatch[1] ?? "";
+		const trigger = classifyTrigger(msg.text ?? "");
+
+		if (trigger.kind === "approve") {
+			const { arg } = trigger;
 			const platform = parseApprovePlatform(arg);
 			if (platform === null) {
 				waSay(`Unknown platform "${arg}".\n/approve facebook\n/approve threads`);
@@ -225,8 +279,8 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 		}
 
 		// /post trigger: fires an agent turn regardless of relay mode, bypassing raw relay.
-		if (msg.text?.startsWith(POST_TRIGGER_PREFIX)) {
-			const note = msg.text.slice(POST_TRIGGER_PREFIX.length).trim();
+		if (trigger.kind === "post") {
+			const note = trigger.note;
 			if (!note) return;
 			let template: string;
 			try {
@@ -236,10 +290,7 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 				return;
 			}
 			safeNotify(`WA /post: ${preview(note)}`, "info");
-			waSay(
-				`⏳ Generating draft for: ${preview(note)}\n` +
-					`I'll send the draft here — then reply /approve facebook or /approve threads.`,
-			);
+			waSay(generatingDraftNotice(note));
 			safeFollowUp(
 				{
 					customType: "whatsapp-property-post",
@@ -251,21 +302,12 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 			return;
 		}
 
-		const previewText = msg.text ? (msg.text.length > 60 ? `${msg.text.slice(0, 57)}...` : msg.text) : "[Media/Attachment]";
 		if (relayMode === "notify" || relayMode === "auto") {
-			safeNotify(`WA (Note to Self): ${previewText}`, "info");
+			safeNotify(`WA (Note to Self): ${preview(msg.text, MEDIA_PLACEHOLDER)}`, "info");
 		}
 		if (relayMode === "auto" && msg.text) {
 			safeFollowUp(
-				{
-					customType: "whatsapp-incoming",
-					content:
-						`📨 **WhatsApp Note to Self (${msg.isGroup ? "Group Chat" : "Self Chat"}):**\n` +
-						`- **Chat:** \`${msg.chatJid}\`\n\n` +
-						`> ${msg.text}\n\n` +
-						`*To respond back, call \`whatsapp_send(to: "me", message: "...")\`.*`,
-					display: true,
-				},
+				{ customType: "whatsapp-incoming", content: incomingNotice(msg), display: true },
 				{ triggerTurn: true },
 			);
 		}
@@ -277,36 +319,29 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 		name: "whatsapp_send",
 		label: "WhatsApp Send",
 		description:
-			"Send a WhatsApp message (text or media attachment) to your own Note-to-Self chat only. Use to: 'me'. Sending to other chats/contacts is blocked. The extension tags what goes out with '[AI]' itself — never add that tag to `message`.",
+			"Send a WhatsApp message (text or media attachment) to your own Note-to-Self chat. There is no target argument: messaging another chat or contact is impossible. The extension tags what goes out with '[AI]' itself — never add that tag to `message`.",
 		parameters: WhatsAppSendParamsSchema,
 		executionMode: "sequential",
 
 		async execute(_toolCallId, params: WhatsAppSendParams) {
 			const textResult = (label: string, r: Awaited<ReturnType<typeof client.sendTextMessage>>) =>
 				r.success
-					? { content: [{ type: "text", text: `Successfully sent ${label} to ${r.toJid ?? params.to}. Message ID: ${r.id}` }] }
+					? { content: [{ type: "text", text: `Successfully sent ${label} to your Note-to-Self chat. Message ID: ${r.id}` }] }
 					: { content: [{ type: "text", text: `Failed to send ${label}: ${r.error}` }] };
 
 			if (!client.isConnected()) {
-				return {
-					content: [
-						{
-							type: "text",
-							text: "Error: WhatsApp is not currently connected. Run '/whatsapp connect' in the terminal to link your device first.",
-						},
-					],
-				};
+				return { content: [{ type: "text", text: `Error: ${NOT_CONNECTED_ERROR}` }] };
 			}
 
 			if (params.mediaPath) {
-				const r = await client.sendMediaMessage(params.to, params.mediaPath, markAgent(params.caption || params.message));
+				const r = await client.sendMediaMessage(params.mediaPath, markAgent(params.caption || params.message));
 				return textResult("media message", r);
 			}
 
-			const r = await client.sendTextMessage(params.to, markAgent(params.message));
+			const r = await client.sendTextMessage(markAgent(params.message));
 			// The draft just went out: close the /post loop with the approval syntax.
 			if (r.success && params.message.includes(DRAFT_END_MARKER)) {
-				waSay("✅ Draft ready. Reply /approve facebook or /approve threads.");
+				waSay(DRAFT_READY_NOTICE);
 			}
 			return textResult("WhatsApp message", r);
 		},
@@ -409,14 +444,15 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 				}
 
 				case "send": {
-					const recipient = parts[1];
-					const messageText = parts.slice(2).join(" ");
-					if (!recipient || !messageText) {
-						ctx.ui.notify("Usage: /whatsapp send <chat_id> <message_text>", "warning");
+					// Manual send from the terminal, typed by the human: deliberately not tagged `[AI]`,
+					// so an untagged message in the chat means "a human sent this".
+					const messageText = parts.slice(1).join(" ");
+					if (!messageText) {
+						ctx.ui.notify("Usage: /whatsapp send <message_text>", "warning");
 						return;
 					}
-					const res = await client.sendTextMessage(recipient, messageText);
-					ctx.ui.notify(res.success ? `Message sent to ${res.toJid || recipient}!` : `Failed: ${res.error}`, res.success ? "info" : "error");
+					const res = await client.sendTextMessage(messageText);
+					ctx.ui.notify(res.success ? "Message sent to your Note-to-Self chat." : `Failed: ${res.error}`, res.success ? "info" : "error");
 					break;
 				}
 
@@ -436,12 +472,7 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 					const status = client.getStatus();
 					safeFollowUp({
 						customType: "whatsapp-status",
-						content:
-							`**WhatsApp Status:**\n` +
-							`- **Connection:** ${status.status}\n` +
-							`- **User:** ${status.userName || "N/A"} (${status.userJid || "N/A"})\n` +
-							`- **Relay Mode:** \`${relayMode}\`\n` +
-							`- **Commands:** \`/whatsapp connect\`, \`/whatsapp qr\`, \`/whatsapp send\`, \`/whatsapp disconnect\`, \`/whatsapp clear\``,
+						content: statusNotice(status, relayMode),
 						display: true,
 					});
 					break;

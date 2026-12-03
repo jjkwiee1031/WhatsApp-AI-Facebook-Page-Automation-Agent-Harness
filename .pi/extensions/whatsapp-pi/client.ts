@@ -3,7 +3,8 @@
  *
  * Self-only policy:
  * - Incoming: only "Note to Self" messages (fromMe AND chat == my own JID) are relayed.
- * - Outgoing: sending is hard-restricted to my own Note-to-Self chat ("me").
+ * - Outgoing: there is no target argument — every send resolves to my own JID, so no other chat
+ *   or contact is reachable in the first place.
  *
  * Also contains pure JID/text/media helpers (formerly message-utils.ts).
  */
@@ -26,24 +27,13 @@ import type { WhatsAppClientView } from "./components.ts";
 
 // ── Pure helpers: JIDs, message text, media content ────────────────────────
 
-/** Normalize a phone number or raw target into a WhatsApp JID ("me" kept as sentinel). */
-function formatJid(target: string): string {
-	const trimmed = target.trim().toLowerCase() === "myself" ? "me" : target.trim();
-	if (trimmed.toLowerCase() === "me") return "me";
-	if (trimmed.includes("@")) {
-		return trimmed.endsWith("@c.us") ? trimmed.replace("@c.us", "@s.whatsapp.net") : trimmed;
-	}
-	const digits = trimmed.replace(/\D/g, "");
-	return digits ? `${digits}@s.whatsapp.net` : trimmed;
-}
-
 /** Strip device suffix and non-digits: "<number>:<device>@s.whatsapp.net" -> "<number>". */
 function jidToNumber(jid: string): string {
 	return jid.split("@")[0].split(":")[0].replace(/\D/g, "");
 }
 
 /** True if jid refers to my own chat (phone JID or LID form, ignoring device suffix). */
-function isSelfChat(jid: string, userJid: string | null, userLid: string | null = null): boolean {
+function isSelfChat(jid: string, userJid: string | null, userLid: string | null): boolean {
 	const target = jidToNumber(jid);
 	if (!target) return false;
 	if (jid.endsWith("@s.whatsapp.net")) {
@@ -57,15 +47,9 @@ function isSelfChat(jid: string, userJid: string | null, userLid: string | null 
 	return false;
 }
 
-/** My own bare JID (device suffix stripped), or null if unknown. */
+/** My own bare JID (device suffix stripped), or null if unknown — the only send target. */
 function selfJid(userJid: string | null): string | null {
 	return userJid ? `${jidToNumber(userJid)}@s.whatsapp.net` : null;
-}
-
-/** Resolve "me"/"myself" to my own JID; pass-through otherwise (null when unknown). */
-function resolveSelfJid(jid: string, userJid: string | null): string | null {
-	const formatted = formatJid(jid);
-	return formatted === "me" ? selfJid(userJid) : formatted;
 }
 
 /** Extract displayable text from a Baileys message (captions fall back to document name). */
@@ -102,7 +86,6 @@ export interface SendResult {
 	success: boolean;
 	id?: string;
 	error?: string;
-	toJid?: string;
 }
 
 export type WhatsAppConnectionStatus = "disconnected" | "connecting" | "qr_ready" | "connected";
@@ -117,8 +100,7 @@ export interface IncomingSelfMessage {
 
 const RECONNECT_DELAY_MS = 5000;
 const MESSAGE_STORE_LIMIT = 200;
-const NOT_CONNECTED_ERROR = "WhatsApp is not connected. Run '/whatsapp connect' in the terminal first.";
-const SELF_ONLY_ERROR = "Sending is restricted to your own Note-to-Self chat only. Use 'me' as the recipient.";
+export const NOT_CONNECTED_ERROR = "WhatsApp is not connected. Run '/whatsapp connect' in the terminal first.";
 
 export class WhatsAppClient extends EventEmitter implements WhatsAppClientView {
 	private sock: WASocket | null = null;
@@ -307,22 +289,23 @@ export class WhatsAppClient extends EventEmitter implements WhatsAppClientView {
 
 	// ── Outgoing messages (self-only) ───────────────────────────────────────
 
-	async sendTextMessage(to: string, text: string): Promise<SendResult> {
+	async sendTextMessage(text: string): Promise<SendResult> {
 		if (!this.isConnected() || !this.sock) return { success: false, error: NOT_CONNECTED_ERROR };
 
 		try {
-			const jid = resolveSelfJid(to, this.userJid);
-			if (!jid || !isSelfChat(jid, this.userJid)) return { success: false, error: SELF_ONLY_ERROR };
+			// Being connected implies userJid is known: this guard is for the type, not a real case.
+			const jid = selfJid(this.userJid);
+			if (!jid) return { success: false, error: NOT_CONNECTED_ERROR };
 
 			const result = await this.sock.sendMessage(jid, { text }, { messageId: this.nextMessageId() });
 			this.rememberMessage(result?.key?.id ?? "", result?.message ?? undefined);
-			return { success: true, id: result?.key?.id, toJid: jid };
+			return { success: true, id: result?.key?.id };
 		} catch (err: any) {
 			return { success: false, error: err?.message || String(err) };
 		}
 	}
 
-	async sendMediaMessage(to: string, filePath: string, caption?: string): Promise<SendResult> {
+	async sendMediaMessage(filePath: string, caption?: string): Promise<SendResult> {
 		if (!this.isConnected() || !this.sock) return { success: false, error: NOT_CONNECTED_ERROR };
 
 		const resolvedPath = path.resolve(filePath);
@@ -331,13 +314,13 @@ export class WhatsAppClient extends EventEmitter implements WhatsAppClientView {
 		}
 
 		try {
-			const jid = resolveSelfJid(to, this.userJid);
-			if (!jid || !isSelfChat(jid, this.userJid)) return { success: false, error: SELF_ONLY_ERROR };
+			const jid = selfJid(this.userJid);
+			if (!jid) return { success: false, error: NOT_CONNECTED_ERROR };
 
 			const content = buildMediaContent(resolvedPath, caption);
 			const result = await this.sock.sendMessage(jid, content as any, { messageId: this.nextMessageId() });
 			this.rememberMessage(result?.key?.id ?? "", result?.message ?? undefined);
-			return { success: true, id: result?.key?.id, toJid: jid };
+			return { success: true, id: result?.key?.id };
 		} catch (err: any) {
 			return { success: false, error: err?.message || String(err) };
 		}

@@ -15,7 +15,7 @@ anything — and do not write the draft yourself unless the fallback below appli
    - `task` — the property note below, verbatim
 2. End your turn. The drafting agent's result arrives as a new message when it finishes.
 3. When it arrives, send it back over WhatsApp **verbatim**:
-   `whatsapp_send(to: "me", message: "<the agent's full reply>")`
+   `whatsapp_send(message: "<the agent's full reply>")`
    Its reply already is the complete message — header line, body, `<<<END OF DRAFT>>>`, ambiguity
    line. Edit nothing: do not rewrite, re-format, shorten, re-order, or "improve" any part of it,
    including the header line. If the marker does not survive verbatim, `/approve` refuses to
