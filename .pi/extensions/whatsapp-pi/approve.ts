@@ -1,10 +1,12 @@
 /**
  * The `/approve` publish flow, in one place.
  *
- * Two callers, both in whatsapp-pi: the `/approve` slash command (TUI) and the WhatsApp
- * Note-to-Self `/approve` trigger, which calls `approveLastDraft()` directly instead of
- * dispatching a slash command (`pi.sendUserMessage("/approve", { expandPromptTemplates: true })`
- * silently did nothing, so the trigger is wired like `/post`: event → function call).
+ * Two callers, both in whatsapp-pi: the `/approve [platform]` slash command (TUI) and the
+ * WhatsApp Note-to-Self `/approve [platform]` trigger, which calls `approveLastDraft()`
+ * directly instead of dispatching a slash command (`pi.sendUserMessage("/approve",
+ * { expandPromptTemplates: true })` silently did nothing, so the trigger is wired like
+ * `/post`: event → function call). The trigger passes `say` so the same steps are echoed
+ * to the WhatsApp chat.
  *
  * Draft lookup: scan the session branch backwards for the last whatsapp_send tool
  * call whose message starts with "DRAFT" AND contains the explicit end marker.
@@ -21,6 +23,33 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const DRAFT_END_MARKER = "<<<END OF DRAFT>>>";
+
+export type ApprovePlatform = "facebook" | "threads";
+
+const PLATFORM_ALIASES: Record<string, ApprovePlatform> = {
+	facebook: "facebook",
+	fb: "facebook",
+	page: "facebook",
+	threads: "threads",
+	th: "threads",
+	thread: "threads",
+};
+
+const PLATFORM_LABEL: Record<ApprovePlatform, string> = { facebook: "Facebook", threads: "Threads" };
+
+// postToThreads rejects longer input; catching it here spares a pointless API call.
+const THREADS_MAX_CHARS = 500;
+
+const PLATFORM_OPTIONS_MESSAGE = "Which platform?\n/approve facebook\n/approve threads";
+
+/**
+ * `""`/undefined → no platform given (ask); null → unrecognised argument.
+ */
+export function parseApprovePlatform(arg: string | undefined): ApprovePlatform | null | undefined {
+	const key = (arg ?? "").trim().toLowerCase();
+	if (!key) return undefined;
+	return PLATFORM_ALIASES[key] ?? null;
+}
 
 // Repo root anchored to this file, so drafts land in the project regardless of cwd.
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -80,31 +109,53 @@ async function saveDraftToMarkdown(body: string): Promise<string> {
 }
 
 /**
- * Ask which platform to publish to, then run the matching publisher from src/.
- * Returns null when the dialog is cancelled or reports an unknown platform.
+ * Which platform to publish to, and its post body. `platform` skips the dialog (the
+ * WhatsApp `/approve <platform>` form); otherwise the caller's `say` gets the options
+ * (WhatsApp) or the TUI dialog opens. Returns null when nothing was picked.
  */
 async function selectPlatform(
 	ctx: ApproveContext,
 	body: string,
-): Promise<{ platform: string; result: { success: boolean; postId?: string; error?: unknown } } | null> {
-	const choice = await ctx.ui.select("Choose a platform:", ["Facebook", "Threads"]);
+	platform: ApprovePlatform | undefined,
+	say: ((text: string) => void) | undefined,
+): Promise<{ platform: ApprovePlatform; label: string; result: { success: boolean; postId?: string; error?: unknown } } | null> {
+	let picked = platform;
 
-	switch (choice) {
-		case "Facebook":
-			return { platform: "Facebook", result: await postToFacebook(body) };
-		case "Threads":
-			return { platform: "Threads", result: await postToThreads(body) };
-		default:
+	if (!picked) {
+		if (say) {
+			say(PLATFORM_OPTIONS_MESSAGE);
 			return null;
+		}
+		const choice = await ctx.ui.select("Choose a platform:", ["Facebook", "Threads"]);
+		if (choice === "Facebook") picked = "facebook";
+		else if (choice === "Threads") picked = "threads";
+		else return null;
 	}
+
+	const result =
+		picked === "facebook" ? await postToFacebook(body) : await postToThreads(body);
+	return { platform: picked, label: PLATFORM_LABEL[picked], result };
+}
+
+interface ApproveOptions {
+	/** Publish straight to this platform instead of asking. */
+	platform?: ApprovePlatform;
+	/** Mirror user-facing steps to WhatsApp (the trigger passes its own sender). */
+	say?: (text: string) => void;
 }
 
 /**
- * Archive the last draft, ask for a platform, publish. Returns true when
- * something was published. Never throws for expected outcomes (no draft, cancelled
- * dialog, publisher failure) — every case is reported through `ctx.ui.notify`.
+ * Archive the last draft, pick a platform, publish. Returns true when something was
+ * published. Never throws for expected outcomes (no draft, no platform picked,
+ * publisher failure) — each is reported through `ctx.ui.notify` and, when given, `say`.
  */
-export async function approveLastDraft(ctx: ApproveContext): Promise<boolean> {
+export async function approveLastDraft(ctx: ApproveContext, options: ApproveOptions = {}): Promise<boolean> {
+	const { platform, say } = options;
+	const report = (text: string, type: "info" | "warning" | "error" = "info") => {
+		ctx.ui.notify(text, type);
+		say?.(text);
+	};
+
 	let draft: string | null = null;
 	try {
 		draft = extractLastDraft(ctx.sessionManager.getBranch() as any);
@@ -114,7 +165,7 @@ export async function approveLastDraft(ctx: ApproveContext): Promise<boolean> {
 	}
 
 	if (!draft) {
-		ctx.ui.notify(
+		report(
 			`No publishable draft found (needs a whatsapp_send message starting with "DRAFT" and containing "${DRAFT_END_MARKER}"). Generate one with /post in WhatsApp.`,
 			"warning",
 		);
@@ -128,18 +179,27 @@ export async function approveLastDraft(ctx: ApproveContext): Promise<boolean> {
 		ctx.ui.notify(`Draft save failed (continuing to publish): ${err?.message ?? err}`, "error");
 	}
 
-	const picked = await selectPlatform(ctx, draft);
-	if (!picked) {
-		ctx.ui.notify("No platform selected — nothing published.", "warning");
+	if (platform === "threads" && draft.length > THREADS_MAX_CHARS) {
+		report(
+			`Draft is ${draft.length} characters — Threads caps at ${THREADS_MAX_CHARS}. Send /approve facebook, or shorten the draft.`,
+			"error",
+		);
 		return false;
 	}
 
-	ctx.ui.notify(`Publishing draft to ${picked.platform}...`, "info");
+	const picked = await selectPlatform(ctx, draft, platform, say);
+	if (!picked) {
+		// With `say`, selectPlatform already replied with the platform options.
+		if (!say) report("No platform selected — nothing published.", "warning");
+		return false;
+	}
+
+	report(`Publishing draft to ${picked.label}...`, "info");
 	const result = picked.result;
 	if (result.success) {
-		ctx.ui.notify(`✅ Published to ${picked.platform}. Post ID: ${result.postId}`, "info");
+		report(`✅ Published to ${picked.label}. Post ID: ${result.postId}`, "info");
 		return true;
 	}
-	ctx.ui.notify(`❌ ${picked.platform} publish failed: ${result.error}`, "error");
+	report(`❌ ${picked.label} publish failed: ${result.error}`, "error");
 	return false;
 }

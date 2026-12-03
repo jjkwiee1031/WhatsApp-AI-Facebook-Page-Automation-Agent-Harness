@@ -10,9 +10,15 @@ This extension integrates WhatsApp with the Pi agent framework using the [Whiske
 - **Slash Commands**: Consolidated `/whatsapp` commands for connecting, checking status, viewing QR codes, sending messages, clearing sessions, and switching relay modes.
 - **Live Status Indicator**: Real-time status in Pi footer/status bar (`[WA: connected]`, `[WA: connecting]`, `[WA: scan QR]`).
 - **Incoming Note to Self Relaying**:
-  - `/post <note>`: bypasses relay, injects `post-template.md` into the conversation and fires a turn.
-  - `/approve`: bypasses relay and runs `approveLastDraft(ctx)` from `approve.ts` directly
-    (draft archive + publish) with no LLM turn. Any other text follows the relay mode below.
+  - `/post <note>`: bypasses relay, replies `⏳ Generating draft for: …` plus the approval syntax,
+    then injects `post-template.md` and fires a turn. When the draft lands, the `whatsapp_send`
+    tool appends `✅ Draft ready. Reply /approve facebook or /approve threads.`
+  - `/approve [platform]`: bypasses relay and runs `approveLastDraft(ctx)` from `approve.ts`
+    directly (no LLM turn), echoing each step back into the chat: which platform, publishing,
+    post ID, or the failure reason. `facebook`/`fb`/`page` and `threads`/`th` are accepted; with no
+    argument it replies with the two options waiting for `/approve facebook` or `/approve threads`
+    (the TUI command opens the dialog instead). A >500-char draft is refused for Threads before any
+    API call. Any other text follows the relay mode below.
   - `notify`: Displays toast/notifications for incoming self-notes without interrupting.
   - `auto`: Feeds incoming "Note to Self" messages directly into the Pi agent context to execute tasks remotely.
   - `off`: Ignores incoming messages silently.

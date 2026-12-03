@@ -1,5 +1,36 @@
 # Progress Log — whatsapp-property
 
+## 2026-12-03 — Chat interaction for /post and /approve
+
+**Goal:** the WhatsApp side should talk back — acknowledge the note, say how to approve, echo the
+publish steps — without spending an LLM turn on it.
+
+**Design:** the extension owns the replies (`waSay()` → `client.sendTextMessage("me", …)`, the same
+Note-to-Self path as the `whatsapp_send` tool; falls back to a TUI notify while disconnected). Acks
+are not tool calls, so they can't be mistaken for a draft by the draft scanner.
+
+**Shipped (P1–P3):**
+- `/post <note>` → `⏳ Generating draft for: <preview>` + `then reply /approve facebook or /approve threads`,
+  sent **before** the follow-up turn that spawns the drafting child.
+- `whatsapp_send` appends `✅ Draft ready. Reply /approve facebook or /approve threads.` when the
+  message it just sent contains `<<<END OF DRAFT>>>` — deterministic, no template compliance needed.
+- `/approve [platform]`: `parseApprovePlatform()` accepts `facebook|fb|page` and `threads|th|thread`;
+  `approveLastDraft(ctx, { platform, say })` skips the dialog when given, and with `say` replies
+  `Which platform?\n/approve facebook\n/approve threads` instead of opening the TUI dialog. Unknown
+  argument → reply, no publish. TUI command takes the same argument; dialog stays the
+  no-argument/ no-`say` path.
+- Publish steps echoed to the chat: `Publishing draft to Facebook...` → `✅ Published to Facebook.
+  Post ID: …` / `❌ … publish failed: <message (code/subcode, type)>`.
+- Pre-flight: a draft longer than 500 characters is refused for Threads before the API call
+  (`postToThreads` would fail loudly anyway, this just saves the round-trip).
+
+**Verified:** `--experimental-strip-types --check` on both extension files; scripted fake-ctx runs —
+bare `/approve` with `say` → options message only (no dialog, no publish), TUI path without `say` →
+dialog + `No platform selected`, 611-char body + threads → refusal with no API call, empty history →
+`No publishable draft found`. A real Facebook publish of the throwaway draft succeeded
+(`1301541209713849_122126921841504689`, deleted afterwards with `DELETE /{post-id}`); test archives
+and test scripts removed.
+
 ## 2026-12-03 — WhatsApp `/approve` calls the flow directly (`whatsapp-pi/approve.ts`)
 
 **Bug:** sending `/approve` to Note-to-Self did nothing. The handler in `whatsapp-pi/index.ts`

@@ -8,15 +8,22 @@ A lean pipeline with a mandatory human approval gate:
 
 1. **WhatsApp transport** — a pi extension (`.pi/extensions/whatsapp-pi/`) owns the Baileys connection. Incoming "Note to Self" messages are relayed into the agent conversation (triggering a turn), and the agent replies via the `whatsapp_send` tool. There is no daemon, no CLI, no WhatsApp MCP tools.
 2. **Drafting** — the agent is the orchestrator, not the copywriter. `/post <note>` from WhatsApp spawns the `property-draft` subagent (`.pi/agents/property-draft.md`), which owns the post conventions and returns the complete WhatsApp message (header line, body, `<<<END OF DRAFT>>>`). The main agent forwards it verbatim. Nothing is published at this stage.
-3. **Publishing** — `/approve` looks up the last draft in the session, asks which platform to use, and calls the matching publisher in `src/` directly (no LLM turn). Facebook and Threads are both live. Run it in the Pi TUI, or send `/approve` to your Note-to-Self — the WhatsApp extension calls the same `approveLastDraft()` directly.
+3. **Publishing** — `/approve` looks up the last draft, echoes each step back to WhatsApp, and calls the matching publisher in `src/` directly (no LLM turn). Facebook and Threads are both live. Send `/approve` to your Note-to-Self, optionally as `/approve facebook` or `/approve threads` to skip the platform question; run it in the Pi TUI to pick from a dialog instead.
 
 ```
 /post Modern 3BR condo at KLCC, 1200 sqft, fully furnished, asking RM850k
-   └─► main agent ─► spawn property-draft subagent ─► draft text back
-        └─► parent forwards verbatim ─► whatsapp_send DRAFT ... <<<END OF DRAFT>>>
-             └─► /approve ─► pick platform ─┬─► src/facebook.js ─► Graph API ─► Page feed
-                                            └─► src/threads.js ─► Threads API ─► profile
+   └─► "⏳ Generating draft for: …" back to WhatsApp
+        └─► main agent ─► spawn property-draft subagent ─► draft text back
+             └─► parent forwards verbatim ─► whatsapp_send DRAFT ... <<<END OF DRAFT>>>
+                  └─► "✅ Draft ready. Reply /approve facebook or /approve threads."
+                       └─► /approve facebook ─┬─► src/facebook.js ─► Graph API ─► Page feed
+                                              └─► src/threads.js ─► Threads API ─► profile
 ```
+
+Every step of the publish is reported back into the chat: `Publishing draft to Facebook...`, then
+`✅ Published to Facebook. Post ID: …` or `❌ … publish failed: <reason> (code …)`. `/approve` with
+no argument replies with the two platform options; `/approve threads` refuses a draft longer than 500
+characters before calling the API.
 
 `/approve` only accepts a `whatsapp_send` message that starts with `DRAFT` **and** contains the
 `<<<END OF DRAFT>>>` marker; the published body is what sits between the header line and the
@@ -75,7 +82,7 @@ WhatsApp pairing: run `/whatsapp qr` inside pi and scan with the phone. Credenti
 |---|---|---|
 | 1 | WhatsApp Note-to-Self | Send `/post <property note>` |
 | 2 | Pi agent + subagent | The main agent spawns `property-draft`; the child returns the draft; the parent relays it with `whatsapp_send(to: "me", ...)` |
-| 3 | Pi TUI or WhatsApp Note-to-Self | `/approve` — archives the draft to `draft/`, then asks Facebook or Threads |
+| 3 | Pi TUI or WhatsApp Note-to-Self | `/approve [facebook\|threads]` — archives the draft to `draft/`, echoes progress to the chat, then publishes |
 | 4 | `src/facebook.js` / `src/threads.js` | `POST /{PAGE_ID}/feed` on the Graph API, or Threads container + `threads_publish` |
 
 ## MCP Tools

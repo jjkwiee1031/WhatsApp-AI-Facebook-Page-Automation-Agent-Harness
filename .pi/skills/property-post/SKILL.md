@@ -26,8 +26,8 @@ This skill helps you create professional posts for real estate agents by transfo
 
 1. A property note arrives from WhatsApp (relayed into your conversation by the extension, e.g. `/post Modern 3BR condo at KLCC, 1200 sqft, RM850k`).
 2. Delegate the draft: spawn the `property-draft` subagent (`.pi/agents/property-draft.md`) with the note verbatim — that role owns the shape, the exact labels, the hashtag policy and the 800–1,200-char band. One child per note, then end your turn; its reply arrives as a new message.
-3. Forward that reply over WhatsApp **verbatim** with `whatsapp_send(to: "me", ...)` — it already includes the `DRAFT` header line, the body and the closing `<<<END OF DRAFT>>>` marker. Edit nothing. If the child could not start or returned no marker, write the draft yourself against `.pi/agents/property-draft.md` and say so. Do not publish.
-4. Stop. The human approves: `/approve` in the Pi TUI **or** by sending `/approve` to the WhatsApp Note-to-Self (the extension dispatches the same command). They pick the platform, the draft is archived to `draft/YYYY-MM-DD/` and published. Report nothing until asked.
+3. Forward that reply over WhatsApp **verbatim** with `whatsapp_send(to: "me", ...)` — it already includes the `DRAFT` header line, the body and the closing `<<<END OF DRAFT>>>` marker. Edit nothing; the extension then replies `✅ Draft ready. Reply /approve facebook or /approve threads.` on its own. If the child could not start or returned no marker, write the draft yourself against `.pi/agents/property-draft.md` and say so. Do not publish.
+4. Stop. The human approves by sending `/approve facebook` or `/approve threads` (Pi TUI or WhatsApp Note-to-Self — bare `/approve` asks which platform). The extension archives the draft to `draft/YYYY-MM-DD/`, publishes, and reports the outcome in the chat itself. Report nothing until asked.
 
 ## Setup
 

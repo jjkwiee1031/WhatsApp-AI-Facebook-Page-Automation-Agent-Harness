@@ -15,7 +15,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type, type Static } from "typebox";
 import { WhatsAppClient, type IncomingSelfMessage, type WhatsAppConnectionStatus } from "./client.ts";
 import { WhatsAppStatusComponent } from "./components.ts";
-import { approveLastDraft } from "./approve.ts";
+import { approveLastDraft, parseApprovePlatform, DRAFT_END_MARKER } from "./approve.ts";
 
 // ── libsignal TUI noise suppression ─────────────────────────────────────────
 
@@ -42,8 +42,9 @@ const RELAY_MODES: readonly WhatsAppRelayMode[] = ["notify", "auto", "off"];
 
 const POST_TRIGGER_PREFIX = "/post ";
 const POST_TEMPLATE_PATH = path.join(import.meta.dirname, "post-template.md");
-// Exact match (after trim) — /approve takes no arguments; the platform is picked in the dialog.
-const APPROVE_TRIGGER = "/approve";
+// `/approve` or `/approve <platform>` (facebook|fb|threads|th). Without an argument the
+// chat is asked which platform to use; the TUI form opens the dialog instead.
+const APPROVE_TRIGGER = /^\/approve(?:\s+(\S+))?\s*$/i;
 
 const STATUS_BAR_LABEL: Record<WhatsAppConnectionStatus, { text: string; color: "success" | "warning" } | null> = {
 	connected: null, // label built dynamically from user name/JID
@@ -112,6 +113,24 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 		} catch {}
 	}
 
+	/** Send a message back over WhatsApp (Note-to-Self only), or fall back to a TUI notify. */
+	function waSay(text: string): void {
+		if (!client.isConnected()) {
+			safeNotify(text, "warning");
+			return;
+		}
+		void client
+			.sendTextMessage("me", text)
+			.then((r) => {
+				if (!r.success) safeNotify(`WhatsApp reply failed: ${r.error}`, "warning");
+			})
+			.catch((err: any) => safeNotify(`WhatsApp reply failed: ${err?.message ?? err}`, "warning"));
+	}
+
+	function preview(text: string): string {
+		return text.length > 60 ? `${text.slice(0, 57)}...` : text;
+	}
+
 	function updateStatus(ctx?: ExtensionContext): void {
 		const targetCtx = ctx ?? getSafeContext();
 		if (!targetCtx) return;
@@ -176,15 +195,23 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 		// /approve trigger: calls the publish flow directly, like /post. Dispatching the
 		// slash command here (pi.sendUserMessage with expandPromptTemplates) never reached
 		// the handler, so the trigger is a plain function call on the live context.
-		if (msg.text?.trim() === APPROVE_TRIGGER) {
+		// `/approve facebook` / `/approve threads` skip the platform question (`say` echoes
+		// the publish steps back into this chat).
+		const approveMatch = APPROVE_TRIGGER.exec(msg.text?.trim() ?? "");
+		if (approveMatch) {
+			const arg = approveMatch[1] ?? "";
+			const platform = parseApprovePlatform(arg);
+			if (platform === null) {
+				waSay(`Unknown platform "${arg}".\n/approve facebook\n/approve threads`);
+				return;
+			}
 			const ctx = getSafeContext();
 			if (!ctx) {
 				safeNotify("WA /approve: no active session context — run /whatsapp connect first", "error");
 				return;
 			}
-			safeNotify("WA /approve: publishing most recent draft", "info");
-			void approveLastDraft(ctx).catch((err: any) =>
-				safeNotify(`WA /approve failed: ${err?.message ?? err}`, "error"),
+			void approveLastDraft(ctx, { platform, say: waSay }).catch((err: any) =>
+				waSay(`/approve failed: ${err?.message ?? err}`),
 			);
 			return;
 		}
@@ -200,7 +227,11 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 				safeNotify("post-template.md missing — cannot process /post", "error");
 				return;
 			}
-			safeNotify(`WA /post: ${note.length > 60 ? `${note.slice(0, 57)}...` : note}`, "info");
+			safeNotify(`WA /post: ${preview(note)}`, "info");
+			waSay(
+				`⏳ Generating draft for: ${preview(note)}\n` +
+					`I'll send the draft here — then reply /approve facebook or /approve threads.`,
+			);
 			safeFollowUp(
 				{
 					customType: "whatsapp-property-post",
@@ -212,9 +243,9 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 			return;
 		}
 
-		const preview = msg.text ? (msg.text.length > 60 ? `${msg.text.slice(0, 57)}...` : msg.text) : "[Media/Attachment]";
+		const previewText = msg.text ? (msg.text.length > 60 ? `${msg.text.slice(0, 57)}...` : msg.text) : "[Media/Attachment]";
 		if (relayMode === "notify" || relayMode === "auto") {
-			safeNotify(`WA (Note to Self): ${preview}`, "info");
+			safeNotify(`WA (Note to Self): ${previewText}`, "info");
 		}
 		if (relayMode === "auto" && msg.text) {
 			safeFollowUp(
@@ -265,6 +296,10 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 			}
 
 			const r = await client.sendTextMessage(params.to, params.message);
+			// The draft just went out: close the /post loop with the approval syntax.
+			if (r.success && params.message.includes(DRAFT_END_MARKER)) {
+				waSay("✅ Draft ready. Reply /approve facebook or /approve threads.");
+			}
 			return textResult("WhatsApp message", r);
 		},
 	});
@@ -287,9 +322,14 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 	// Same flow as the WhatsApp `/approve` trigger above (TUI entry point).
 
 	pi.registerCommand("approve", {
-		description: "Publish the last property post draft to the chosen platform (usage: /approve)",
-		handler: async (_args, ctx) => {
-			await approveLastDraft(ctx);
+		description: "Publish the last property post draft (usage: /approve [facebook|threads])",
+		handler: async (args, ctx) => {
+			const platform = parseApprovePlatform(args);
+			if (platform === null) {
+				ctx.ui.notify(`Unknown platform "${args.trim()}" — use facebook or threads.`, "error");
+				return;
+			}
+			await approveLastDraft(ctx, { platform });
 		},
 	});
 

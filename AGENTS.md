@@ -17,7 +17,9 @@ and bugs: [`.pi/progress.md`](.pi/progress.md). Meta API references:
 - `npm install` — deps (axios, MCP SDK, zod, dotenv, Baileys).
 - `npm run mcp` — run the `property-post` MCP server on stdio (normally spawned by pi via `.pi/mcp.json`).
 - `/whatsapp connect` in pi — pair the phone (QR); `/whatsapp disconnect` to stop.
-- `/approve` in the pi TUI — archive the last draft, pick platform, publish. No LLM turn.
+- `/approve [facebook|threads]` in the pi TUI, or the same text on WhatsApp — archive the last draft,
+  resolve the platform, publish, every step echoed to the chat. No LLM turn. Bare `/approve` on
+  WhatsApp replies with the options; in the TUI it opens the dialog.
 - Syntax gates: `node --check src/*.js mcp-server/index.js` and
   `node --experimental-strip-types --check .pi/extensions/whatsapp-pi/index.ts .pi/extensions/whatsapp-pi/approve.ts`.
 
