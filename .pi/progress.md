@@ -1,5 +1,61 @@
 # Progress Log — whatsapp-property
 
+## 2026-12-03 — Extension-wide redundancy pass
+
+**Goal:** after `waSay`/`sendTextMessage` and the redundant `to` target came up, audit the whole
+`.pi/extensions/whatsapp-pi/` tree for that class of problem — parameters, fields, strings and
+constants that exist in more than one place and can therefore disagree.
+
+**Shipped, one commit per theme:**
+- **Self-only target removed.** Sending was addressable but had exactly one legal value, so
+  `sendTextMessage(text)` / `sendMediaMessage(path, caption)` now resolve the self JID themselves.
+  Deleted `formatJid`, `resolveSelfJid`, `SELF_ONLY_ERROR`, both outgoing `isSelfChat` calls,
+  `isSelfChat`'s unused `userLid` default and `SendResult.toJid`. The tool lost its `to` field, so the
+  model can no longer name a recipient at all; `/whatsapp send` takes only a message. Docs updated in
+  README, extension README, AGENTS.md, handsoff, `property-post/SKILL.md`, `post-template.md` and the
+  relay prompt copy.
+- **One outgoing text path** (`sendToSelf`), so a new call site cannot forget the `[AI]` tag. The
+  media caption and the human-typed `/whatsapp send` still tag/omit deliberately, documented inline.
+- **client.ts dedupe:** the two send methods shared a body → `readySock()` + `dispatch(sock, content)`,
+  preserving the not-connected-before-file-missing error order. `getStatus().currentQrAscii` and
+  `getQrCode().ascii` were the same field (and `getQrCode().raw` had no consumer) → accessor and field
+  deleted; the qr handler now takes one status snapshot. `sentMessageIds` was unbounded while the
+  message store was capped → both use `RECENT_MESSAGE_LIMIT`.
+- **One source per constant:** `RELAY_MODES` (as const) is now also the type, with the flag default,
+  the usage text and the flag description derived from it and `isRelayMode()` replacing two casts;
+  `WHATSAPP_SEND_TOOL` is exported by `approve.ts` (which scans for it) and used for the tool
+  registration; `components.ts` imports `WhatsAppConnectionStatus` instead of re-declaring it;
+  `src/threads.js` exports `MAX_TEXT_CHARS`, which `approve.ts` uses instead of its own 500.
+- **One surface per event:** the connected/qr events and `/post` each reported to the TUI *and* the
+  chat, and `approve.ts`'s `report()` did `ui.notify` + `say` for every step. Each now reports once
+  (chat when a `say` exists, TUI otherwise; `waSay` already falls back to a TUI notify while offline).
+
+**Rejected:** splitting the extension into modules (`session-ui`, `triggers`, `commands`). It needs a
+real second caller to earn a seam, and the pure top section of `index.ts` already provides one.
+
+**Verified:** `node --experimental-strip-types --check` on all four extension files plus the JS gates,
+and a `grep` sweep for each removed name (`toJid`, `formatJid`, `resolveSelfJid`, `SELF_ONLY_ERROR`,
+`getQrCode`, `MESSAGE_STORE_LIMIT`) coming back empty. The earlier index.ts pass had the stronger
+check (extracted-source equivalence + literal-multiset diff); this pass was syntax + diff by request.
+Not exercised: live WhatsApp send/receive (a second socket on `.pi/whatsapp_auth/` forces a re-pair).
+
+## 2026-12-03 — Fixes found by that audit
+
+Three defects the redundancy pass surfaced, each a separate commit:
+
+1. **A failed connect never retried.** `connect()`'s catch emitted `"error"` *before*
+   `scheduleReconnect()`; nothing listened (index.ts wired only statusChange/qr/connected/
+   disconnected/message), and Node throws on an unlistened `"error"` — so the throw aborted the block
+   and the retry on the next line never ran. Retry is scheduled first, the emit is guarded by
+   `listenerCount("error")`, and index.ts listens and surfaces the message. Verified by reproducing
+   the throw-then-skip ordering in plain node.
+2. **`/whatsapp qr` opened a modal with no QR.** The code arrives on a Baileys callback after
+   `connect()` resolves and the component caches its first render, so a fresh pairing showed
+   "Connecting..." and never repainted. `client.waitForQr()` waits for the code (null on timeout) and
+   the command opens the modal only once it exists. Verified against the real class: timeout → null,
+   callback → code, already-known → immediate, zero listeners left in all three.
+3. **Unbounded `sentMessageIds`.** Folded into the client dedupe commit above.
+
 ## 2026-12-03 — `index.ts` cleanup: trigger classifier + one home for chat copy
 
 **Goal:** `index.ts` mixed wiring with copy and control flow: a 70-line `client.on("message")`

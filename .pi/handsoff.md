@@ -64,7 +64,9 @@ WhatsApp (Note-to-Self)                    Pi TUI / main agent
 - WhatsApp uses **LID JIDs** (`@lid`) for self-chat; `isSelfChat()` in `client.ts` matches
   both phone-number and LID forms, with `remoteJidAlt` fallback. Don't simplify it back to
   `@s.whatsapp.net` only.
-- Sending/receiving is hard-restricted to the user's own Note-to-Self chat.
+- Sending/receiving is hard-restricted to the user's own Note-to-Self chat. The restriction is
+  structural, not validated: `sendTextMessage(text)` / `sendMediaMessage(path, caption)` take no
+  target and resolve the self JID themselves, so there is no way to address another chat.
 - Both the phone's notes and the agent's replies arrive in that chat as *sent by you*, so every
   outgoing message is tagged `[AI] ` by `markAgent()` in `index.ts` (`waSay` acks, the
   `whatsapp_send` text, media captions). The tag is applied to the bytes handed to Baileys, never to
@@ -72,6 +74,13 @@ WhatsApp (Note-to-Self)                    Pi TUI / main agent
   keeps working. `/whatsapp send` from the TUI is a manual human send and stays untagged.
 - Never open a second Baileys connection on `.pi/whatsapp_auth` while pi is running —
   concurrent `saveCreds` corrupts `creds.json` (this broke persistence once; see progress.md).
+- The QR code is generated on a Baileys callback that fires *after* `connect()` resolves, and
+  `WhatsAppStatusComponent` caches its first render (nothing calls `invalidate()`). Open the modal
+  only once a code exists — `client.waitForQr()` — or it shows "Connecting..." with no QR and never
+  repaints (that was the fresh-pairing bug fixed on 2026-12-03).
+- `emit("error")` with no listener **throws**, so any statement after it in the same block is dead:
+  `connect()`'s catch used to skip `scheduleReconnect()` and a failed connect never retried. Keep
+  the `listenerCount("error")` guard and the ordering there, and keep index.ts's error listener.
 - The **main agent must do the `whatsapp_send`**, never the drafting child. `/approve` finds the
   draft by scanning the *parent's* session branch for the `whatsapp_send` tool call; a child's call
   lands in the child's own session and is invisible to it. The child also cannot send: it runs

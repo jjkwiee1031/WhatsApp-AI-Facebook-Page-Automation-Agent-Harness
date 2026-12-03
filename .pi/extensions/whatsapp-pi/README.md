@@ -67,7 +67,7 @@ To link your phone to the Pi agent:
 |---|---|
 | `/whatsapp connect` | Initialize connection and generate pairing QR code |
 | `/whatsapp status` | Show connection state, logged-in user, and relay mode |
-| `/whatsapp qr` | Open the interactive QR modal or re-display QR code |
+| `/whatsapp qr` | Wait for the pairing QR code and open the interactive modal (or print it in non-TUI mode) |
 | `/whatsapp send <message>` | Send a quick untagged message from the terminal |
 | `/whatsapp mode [notify\|auto\|off]` | Change incoming message relay mode |
 | `/whatsapp disconnect` | Disconnect WhatsApp WebSocket session |
