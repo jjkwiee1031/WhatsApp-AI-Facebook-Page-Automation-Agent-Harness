@@ -432,23 +432,23 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 						ctx.ui.notify("Already connected to WhatsApp!", "info");
 						return;
 					}
-					const status = client.getStatus();
-					if (!status.currentQrAscii) {
-						if (status.status === "disconnected") {
-							ctx.ui.notify("Connecting to generate QR code...", "info");
-							await client.connect();
-						} else {
-							ctx.ui.notify("QR code not ready yet. Please wait a moment...", "warning");
-						}
+					if (client.getStatus().status === "disconnected") {
+						ctx.ui.notify("Connecting to generate QR code...", "info");
+						await client.connect();
+					}
+					// Wait for the code instead of opening the modal right away: Baileys generates it on a
+					// callback after connect() resolves and the modal caches its first render, so opening
+					// early showed "Connecting..." with no QR at all — the path a fresh pairing takes.
+					const ascii = client.getStatus().currentQrAscii ?? (await client.waitForQr());
+					if (!ascii) {
+						ctx.ui.notify("QR code not ready yet. Please wait a moment...", "warning");
+						return;
 					}
 
 					if (ctx.mode === "tui") {
 						await ctx.ui.custom<void>((_tui, theme, _kb, done) => new WhatsAppStatusComponent(client, theme, () => done()));
 					} else {
-						const ascii = client.getStatus().currentQrAscii;
-						if (ascii) {
-							safeFollowUp({ customType: "whatsapp-qr", content: `### WhatsApp QR Code:\n\`\`\`\n${ascii}\n\`\`\`\``, display: true });
-						}
+						safeFollowUp({ customType: "whatsapp-qr", content: `### WhatsApp QR Code:\n\`\`\`\n${ascii}\n\`\`\``, display: true });
 					}
 					break;
 				}

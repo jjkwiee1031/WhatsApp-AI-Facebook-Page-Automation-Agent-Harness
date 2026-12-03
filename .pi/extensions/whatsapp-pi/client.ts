@@ -146,6 +146,29 @@ export class WhatsAppClient extends EventEmitter implements WhatsAppClientView {
 		return this.isConnected() ? this.sock : null;
 	}
 
+	/**
+	 * The current QR code, waiting up to `timeoutMs` for one to arrive (null on timeout). The code is
+	 * generated on a Baileys callback, so it usually lands *after* `connect()` has resolved.
+	 */
+	waitForQr(timeoutMs = 20000): Promise<string | null> {
+		if (this.currentQrAscii) return Promise.resolve(this.currentQrAscii);
+		return new Promise((resolve) => {
+			const onQr = () => {
+				cleanup();
+				resolve(this.currentQrAscii);
+			};
+			const cleanup = () => {
+				clearTimeout(timer);
+				this.off("qr", onQr);
+			};
+			const timer = setTimeout(() => {
+				cleanup();
+				resolve(null);
+			}, timeoutMs);
+			this.on("qr", onQr);
+		});
+	}
+
 	// ── Connection lifecycle ────────────────────────────────────────────────
 
 	async connect(): Promise<void> {
