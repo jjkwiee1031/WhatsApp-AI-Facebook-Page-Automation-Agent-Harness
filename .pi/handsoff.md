@@ -63,6 +63,11 @@ WhatsApp (Note-to-Self)                    Pi TUI / main agent
   both phone-number and LID forms, with `remoteJidAlt` fallback. Don't simplify it back to
   `@s.whatsapp.net` only.
 - Sending/receiving is hard-restricted to the user's own Note-to-Self chat.
+- Both the phone's notes and the agent's replies arrive in that chat as *sent by you*, so every
+  outgoing message is tagged `[AI] ` by `markAgent()` in `index.ts` (`waSay` acks, the
+  `whatsapp_send` text, media captions). The tag is applied to the bytes handed to Baileys, never to
+  the tool argument — so a tagged draft still starts with `DRAFT` in the session record and `/approve`
+  keeps working. `/whatsapp send` from the TUI is a manual human send and stays untagged.
 - Never open a second Baileys connection on `.pi/whatsapp_auth` while pi is running —
   concurrent `saveCreds` corrupts `creds.json` (this broke persistence once; see progress.md).
 - The **main agent must do the `whatsapp_send`**, never the drafting child. `/approve` finds the

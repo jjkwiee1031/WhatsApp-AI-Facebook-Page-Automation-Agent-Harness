@@ -29,6 +29,13 @@ characters before calling the API.
 `<<<END OF DRAFT>>>` marker; the published body is what sits between the header line and the
 marker. Casual WhatsApp chatter can therefore never be published by accident.
 
+## Telling agent messages apart
+
+The Note-to-Self chat carries both your phone's notes and the agent's replies, and Baileys shows
+both as sent by you. Every message the extension sends therefore goes out tagged `[AI] ` — including
+the draft. The tag is added at send time, after the session record is written, so the `whatsapp_send`
+argument (and the body `/approve` publishes) stays untagged.
+
 ## Delegation convention
 
 **Prefer a subagent for any bounded, self-contained job.** The main agent's context is the shared

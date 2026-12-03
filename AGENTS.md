@@ -43,6 +43,9 @@ and bugs: [`.pi/progress.md`](.pi/progress.md). Meta API references:
 - WhatsApp traffic is self-chat only. `whatsapp_send` takes `to: "me"`.
 - `/approve` accepts only a `whatsapp_send` message starting with `DRAFT` **and** containing
   `<<<END OF DRAFT>>>`; the body between the header line and the marker is what gets published.
+- Agent-sent WhatsApp messages are tagged `[AI] ` at send time (`markAgent()` in `index.ts`), so the
+  Note-to-Self chat separates your notes from the agent's replies. The session record of a
+  `whatsapp_send` call — what `/approve` scans — keeps the untagged text.
 - Threads text is capped at 500 characters (Facebook ~2200). `postToThreads` fails loudly on
   longer input instead of truncating, so a Facebook-length draft cannot be cross-posted as-is.
 - Threads is a two-step flow on `graph.threads.com` (`threads_basic` + `threads_content_publish`),

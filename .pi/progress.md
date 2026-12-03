@@ -1,5 +1,26 @@
 # Progress Log — whatsapp-property
 
+## 2026-12-03 — `[AI]` tag separates agent messages from phone notes
+
+**Goal:** the Note-to-Self chat holds both the human's `/post` notes and the agent's replies, and
+Baileys marks both as sent by the user — the agent's output was indistinguishable from the phone's.
+
+**Design:** tag at send time, not in the tool argument. `markAgent()` in `whatsapp-pi/index.ts`
+prepends `[AI] ` to every string handed to the client (the `waSay()` acks, the `whatsapp_send` text,
+media captions) and is idempotent, so a value the model already tagged is not tagged twice. Because
+the tag is applied *after* the tool call is recorded, `extractLastDraft()` still sees a message that
+starts with `DRAFT` and the published body stays untagged — the 5 characters never reach Facebook or
+Threads (relevant for the 500-char Threads cap). The tool description says the extension adds the
+tag, so the model does not add its own.
+
+**Rejected:** tagging inside `client.ts` (`sendTextMessage`) — would have caught `/whatsapp send`
+too, but puts a presentation concern in the transport and would tag a human-typed command with `[AI]`.
+A tag on the draft only was asked for and declined: all agent messages carry it.
+
+**Verified:** `node --experimental-strip-types --check` on `index.ts` and `approve.ts`;
+`git diff` shows exactly four call sites plus the constant. Live send not exercised (no Baileys
+connection opened — a second socket on `.pi/whatsapp_auth/` forces a re-pair).
+
 ## 2026-12-03 — Chat interaction for /post and /approve
 
 **Goal:** the WhatsApp side should talk back — acknowledge the note, say how to approve, echo the

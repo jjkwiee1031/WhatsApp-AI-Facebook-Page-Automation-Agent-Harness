@@ -41,6 +41,14 @@ type WhatsAppRelayMode = "notify" | "auto" | "off";
 const RELAY_MODES: readonly WhatsAppRelayMode[] = ["notify", "auto", "off"];
 
 const POST_TRIGGER_PREFIX = "/post ";
+// Every agent-originated WhatsApp message carries this tag so the Note-to-Self chat shows at a
+// glance what the agent sent and what was typed on the phone. Applied at send time only: the
+// `whatsapp_send` argument (and therefore the DRAFT body `/approve` publishes) stays untagged.
+const AGENT_PREFIX = "[AI] ";
+
+function markAgent(text: string): string {
+	return text.startsWith(AGENT_PREFIX) ? text : `${AGENT_PREFIX}${text}`;
+}
 const POST_TEMPLATE_PATH = path.join(import.meta.dirname, "post-template.md");
 // `/approve` or `/approve <platform>` (facebook|fb|threads|th). Without an argument the
 // chat is asked which platform to use; the TUI form opens the dialog instead.
@@ -120,7 +128,7 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 			return;
 		}
 		void client
-			.sendTextMessage("me", text)
+			.sendTextMessage("me", markAgent(text))
 			.then((r) => {
 				if (!r.success) safeNotify(`WhatsApp reply failed: ${r.error}`, "warning");
 			})
@@ -269,7 +277,7 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 		name: "whatsapp_send",
 		label: "WhatsApp Send",
 		description:
-			"Send a WhatsApp message (text or media attachment) to your own Note-to-Self chat only. Use to: 'me'. Sending to other chats/contacts is blocked.",
+			"Send a WhatsApp message (text or media attachment) to your own Note-to-Self chat only. Use to: 'me'. Sending to other chats/contacts is blocked. The extension tags what goes out with '[AI]' itself — never add that tag to `message`.",
 		parameters: WhatsAppSendParamsSchema,
 		executionMode: "sequential",
 
@@ -291,11 +299,11 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 			}
 
 			if (params.mediaPath) {
-				const r = await client.sendMediaMessage(params.to, params.mediaPath, params.caption || params.message);
+				const r = await client.sendMediaMessage(params.to, params.mediaPath, markAgent(params.caption || params.message));
 				return textResult("media message", r);
 			}
 
-			const r = await client.sendTextMessage(params.to, params.message);
+			const r = await client.sendTextMessage(params.to, markAgent(params.message));
 			// The draft just went out: close the /post loop with the approval syntax.
 			if (r.success && params.message.includes(DRAFT_END_MARKER)) {
 				waSay("✅ Draft ready. Reply /approve facebook or /approve threads.");

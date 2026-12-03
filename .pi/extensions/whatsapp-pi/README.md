@@ -94,6 +94,10 @@ other phone number, JID, or group is rejected with a "self-only" error, and inco
 likewise limited to self-chat. Phone-number JIDs are accepted only when they resolve to your own
 number; there is no contact or group messaging.*
 
+*Outgoing text and captions are tagged `[AI] ` (`markAgent()` in `index.ts`) so the chat distinguishes
+agent replies from notes you typed on the phone. The tag is added at send time, so `message` — the
+argument `/approve` scans — stays exactly as passed.*
+
 ## CLI Flags
 
 - `--whatsapp`: Automatically initiates WhatsApp connection when Pi starts.
