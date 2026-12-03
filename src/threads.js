@@ -13,14 +13,11 @@
 // - Host may be graph.threads.com or graph.threads.net; we default to .com.
 import axios from 'axios';
 import config from './config.js';
+import { formatGraphError } from './graph-error.js';
 
 const { threadsUserId, threadsAccessToken, threadsGraphUrl } = config;
 
 const MAX_TEXT_CHARS = 500;
-
-function apiError(error) {
-  return error.response?.data?.error || error.message;
-}
 
 async function createContainer(message, imageUrl) {
   const data = {
@@ -67,7 +64,7 @@ async function postToThreads(message, imageUrl = null) {
     const postId = await publishContainer(creationId);
     return { success: true, postId };
   } catch (error) {
-    const err = apiError(error);
+    const err = formatGraphError(error);
     console.error('❌ Threads post failed:', err);
     return { success: false, error: err };
   }

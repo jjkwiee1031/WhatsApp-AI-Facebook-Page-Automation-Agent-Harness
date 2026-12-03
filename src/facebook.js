@@ -1,5 +1,6 @@
 import axios from 'axios';
 import config from './config.js';
+import { formatGraphError } from './graph-error.js';
 
 const { facebookPageId, facebookAccessToken, facebookGraphUrl } = config;
 
@@ -31,7 +32,7 @@ async function postToPageFeed(message, imageUrl = null) {
     });
     return { success: true, postId: response.data.id };
   } catch (error) {
-    const fbError = error.response?.data?.error || error.message;
+    const fbError = formatGraphError(error);
     console.error('❌ Facebook Page post failed:', fbError);
     return { success: false, error: fbError };
   }
@@ -51,7 +52,7 @@ async function uploadPhoto(imageUrl, caption = '') {
     });
     return { success: true, photoId: response.data.id };
   } catch (error) {
-    const fbError = error.response?.data?.error || error.message;
+    const fbError = formatGraphError(error);
     console.error('❌ Photo upload failed:', fbError);
     return { success: false, error: fbError };
   }
@@ -65,7 +66,7 @@ async function getPageInfo() {
     });
     return response.data;
   } catch (error) {
-    console.error('❌ Failed to fetch page info:', error.message);
+    console.error('❌ Failed to fetch page info:', formatGraphError(error));
     return null;
   }
 }
