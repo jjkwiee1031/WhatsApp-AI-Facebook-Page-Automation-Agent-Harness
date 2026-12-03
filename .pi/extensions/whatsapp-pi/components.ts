@@ -4,10 +4,11 @@
 
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
+import type { WhatsAppConnectionStatus } from "./client.ts";
 
 export interface WhatsAppClientView {
 	getStatus(): {
-		status: "disconnected" | "connecting" | "qr_ready" | "connected";
+		status: WhatsAppConnectionStatus;
 		userJid: string | null;
 		userName: string | null;
 		authDir: string;

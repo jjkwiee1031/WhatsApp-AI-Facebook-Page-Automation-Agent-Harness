@@ -17,7 +17,7 @@ import { formatGraphError } from './graph-error.js';
 
 const { threadsUserId, threadsAccessToken, threadsGraphUrl } = config;
 
-const MAX_TEXT_CHARS = 500;
+export const MAX_TEXT_CHARS = 500;
 
 async function createContainer(message, imageUrl) {
   const data = {

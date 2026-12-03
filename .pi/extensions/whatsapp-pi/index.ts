@@ -15,7 +15,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type, type Static } from "typebox";
 import { WhatsAppClient, NOT_CONNECTED_ERROR, type IncomingSelfMessage, type WhatsAppConnectionStatus } from "./client.ts";
 import { WhatsAppStatusComponent } from "./components.ts";
-import { approveLastDraft, parseApprovePlatform, DRAFT_END_MARKER } from "./approve.ts";
+import { approveLastDraft, parseApprovePlatform, DRAFT_END_MARKER, WHATSAPP_SEND_TOOL } from "./approve.ts";
 
 // ── libsignal TUI noise suppression ─────────────────────────────────────────
 
@@ -37,8 +37,14 @@ function installLibsignalNoiseFilter(): void {
 
 installLibsignalNoiseFilter();
 
-type WhatsAppRelayMode = "notify" | "auto" | "off";
-const RELAY_MODES: readonly WhatsAppRelayMode[] = ["notify", "auto", "off"];
+// One definition: the runtime list is the type (adding a mode here adds it everywhere).
+const RELAY_MODES = ["notify", "auto", "off"] as const;
+type WhatsAppRelayMode = (typeof RELAY_MODES)[number];
+const DEFAULT_RELAY_MODE: WhatsAppRelayMode = "notify";
+
+function isRelayMode(value: string): value is WhatsAppRelayMode {
+	return (RELAY_MODES as readonly string[]).includes(value);
+}
 
 const POST_TRIGGER_PREFIX = "/post ";
 // Every agent-originated WhatsApp message carries this tag so the Note-to-Self chat shows at a
@@ -163,7 +169,7 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 	const client = new WhatsAppClient(path.join(process.cwd(), ".pi", "whatsapp_auth"));
 
 	let currentContext: ExtensionContext | null = null;
-	let relayMode: WhatsAppRelayMode = "notify";
+	let relayMode: WhatsAppRelayMode = DEFAULT_RELAY_MODE;
 	let lastQrShown: string | null = null;
 
 	// ── UI helpers (fail-safe when context is stale/dead) ──
@@ -320,7 +326,7 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 	// ── LLM Tool ──
 
 	pi.registerTool({
-		name: "whatsapp_send",
+		name: WHATSAPP_SEND_TOOL,
 		label: "WhatsApp Send",
 		description:
 			"Send a WhatsApp message (text or media attachment) to your own Note-to-Self chat. There is no target argument: messaging another chat or contact is impossible. The extension tags what goes out with '[AI]' itself — never add that tag to `message`.",
@@ -360,9 +366,9 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 	});
 
 	pi.registerFlag("whatsapp-relay", {
-		description: "Incoming WhatsApp self-message relay behavior: notify, auto, off",
+		description: `Incoming WhatsApp self-message relay behavior: ${RELAY_MODES.join(", ")}`,
 		type: "string",
-		default: "notify",
+		default: DEFAULT_RELAY_MODE,
 	});
 
 	// ── /approve slash command ──
@@ -462,8 +468,8 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 				}
 
 				case "mode": {
-					const modeArg = parts[1]?.toLowerCase() as WhatsAppRelayMode | undefined;
-					if (modeArg && RELAY_MODES.includes(modeArg)) {
+					const modeArg = parts[1]?.toLowerCase();
+					if (modeArg && isRelayMode(modeArg)) {
 						relayMode = modeArg;
 						ctx.ui.notify(`WhatsApp relay mode set to: ${relayMode}`, "info");
 					} else {
@@ -492,8 +498,8 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 		currentContext = ctx;
 
 		const relayFlag = pi.getFlag("whatsapp-relay");
-		if (typeof relayFlag === "string" && RELAY_MODES.includes(relayFlag as WhatsAppRelayMode)) {
-			relayMode = relayFlag as WhatsAppRelayMode;
+		if (typeof relayFlag === "string" && isRelayMode(relayFlag)) {
+			relayMode = relayFlag;
 		}
 
 		if (pi.getFlag("whatsapp") === true) {

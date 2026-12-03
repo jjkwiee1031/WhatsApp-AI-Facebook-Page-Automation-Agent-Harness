@@ -17,12 +17,15 @@
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { postToFacebook } from "../../../src/facebook.js";
-import { postToThreads } from "../../../src/threads.js";
+import { postToThreads, MAX_TEXT_CHARS } from "../../../src/threads.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const DRAFT_END_MARKER = "<<<END OF DRAFT>>>";
+
+/** The tool whose call carries a draft; the scanner below looks it up by this name. */
+export const WHATSAPP_SEND_TOOL = "whatsapp_send";
 
 export type ApprovePlatform = "facebook" | "threads";
 
@@ -36,9 +39,6 @@ const PLATFORM_ALIASES: Record<string, ApprovePlatform> = {
 };
 
 const PLATFORM_LABEL: Record<ApprovePlatform, string> = { facebook: "Facebook", threads: "Threads" };
-
-// postToThreads rejects longer input; catching it here spares a pointless API call.
-const THREADS_MAX_CHARS = 500;
 
 const PLATFORM_OPTIONS_MESSAGE = "Which platform?\n/approve facebook\n/approve threads";
 
@@ -72,7 +72,7 @@ export function extractLastDraft(entries: any[]): string | null {
 		if (msg?.role !== "assistant" || !Array.isArray(msg.content)) continue;
 		for (let j = msg.content.length - 1; j >= 0; j--) {
 			const block = msg.content[j] as ToolCallBlock;
-			if (block?.type !== "toolCall" || block.name !== "whatsapp_send") continue;
+			if (block?.type !== "toolCall" || block.name !== WHATSAPP_SEND_TOOL) continue;
 			const text = typeof block.arguments?.message === "string" ? block.arguments.message : "";
 			if (!text.startsWith("DRAFT") || !text.includes(DRAFT_END_MARKER)) continue;
 			// Body: between the DRAFT header line and the end marker.
@@ -179,9 +179,10 @@ export async function approveLastDraft(ctx: ApproveContext, options: ApproveOpti
 		ctx.ui.notify(`Draft save failed (continuing to publish): ${err?.message ?? err}`, "error");
 	}
 
-	if (platform === "threads" && draft.length > THREADS_MAX_CHARS) {
+	// postToThreads rejects longer input (MAX_TEXT_CHARS); catching it here spares a pointless API call.
+	if (platform === "threads" && draft.length > MAX_TEXT_CHARS) {
 		report(
-			`Draft is ${draft.length} characters — Threads caps at ${THREADS_MAX_CHARS}. Send /approve facebook, or shorten the draft.`,
+			`Draft is ${draft.length} characters — Threads caps at ${MAX_TEXT_CHARS}. Send /approve facebook, or shorten the draft.`,
 			"error",
 		);
 		return false;
