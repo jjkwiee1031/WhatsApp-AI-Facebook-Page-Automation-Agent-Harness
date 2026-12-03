@@ -239,14 +239,12 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 		if (qr === lastQrShown) return;
 		lastQrShown = qr;
 		updateStatus();
-		safeNotify("WhatsApp QR code generated. Run '/whatsapp qr' to scan.", "warning");
 		safeFollowUp({ customType: "whatsapp-qr", content: qrPairingNotice(), display: true });
 	});
 
 	client.on("connected", ({ jid, name }) => {
 		lastQrShown = null;
 		updateStatus();
-		safeNotify(`WhatsApp connected as ${name || jid}!`, "info");
 		safeFollowUp({
 			customType: "whatsapp-status",
 			content: connectedNotice({ jid, name }, relayMode),
@@ -299,7 +297,6 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 				safeNotify("post-template.md missing — cannot process /post", "error");
 				return;
 			}
-			safeNotify(`WA /post: ${preview(note)}`, "info");
 			waSay(generatingDraftNotice(note));
 			safeFollowUp(
 				{

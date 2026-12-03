@@ -152,8 +152,10 @@ interface ApproveOptions {
 export async function approveLastDraft(ctx: ApproveContext, options: ApproveOptions = {}): Promise<boolean> {
 	const { platform, say } = options;
 	const report = (text: string, type: "info" | "warning" | "error" = "info") => {
-		ctx.ui.notify(text, type);
-		say?.(text);
+		// One surface per outcome: with `say` the chat gets it (waSay falls back to `ui.notify` while
+		// the client is offline), otherwise the TUI does.
+		if (say) say(text);
+		else ctx.ui.notify(text, type);
 	};
 
 	let draft: string | null = null;
