@@ -427,8 +427,9 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 						ctx.ui.notify("Already connected to WhatsApp!", "info");
 						return;
 					}
-					if (!client.getQrCode().ascii) {
-						if (client.getStatus().status === "disconnected") {
+					const status = client.getStatus();
+					if (!status.currentQrAscii) {
+						if (status.status === "disconnected") {
 							ctx.ui.notify("Connecting to generate QR code...", "info");
 							await client.connect();
 						} else {
@@ -439,7 +440,7 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 					if (ctx.mode === "tui") {
 						await ctx.ui.custom<void>((_tui, theme, _kb, done) => new WhatsAppStatusComponent(client, theme, () => done()));
 					} else {
-						const ascii = client.getQrCode().ascii;
+						const ascii = client.getStatus().currentQrAscii;
 						if (ascii) {
 							safeFollowUp({ customType: "whatsapp-qr", content: `### WhatsApp QR Code:\n\`\`\`\n${ascii}\n\`\`\`\``, display: true });
 						}

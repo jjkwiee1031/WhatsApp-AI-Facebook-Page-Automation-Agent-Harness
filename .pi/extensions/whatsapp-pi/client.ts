@@ -99,7 +99,9 @@ export interface IncomingSelfMessage {
 }
 
 const RECONNECT_DELAY_MS = 5000;
-const MESSAGE_STORE_LIMIT = 200;
+// Bounds both the message store and the sent-id set (they only exist for retries/receipts and
+// echo suppression, so nothing needs to remember the whole session).
+const RECENT_MESSAGE_LIMIT = 200;
 export const NOT_CONNECTED_ERROR = "WhatsApp is not connected. Run '/whatsapp connect' in the terminal first.";
 
 export class WhatsAppClient extends EventEmitter implements WhatsAppClientView {
@@ -109,7 +111,6 @@ export class WhatsAppClient extends EventEmitter implements WhatsAppClientView {
 	private userJid: string | null = null;
 	private userLid: string | null = null;
 	private userName: string | null = null;
-	private currentQr: string | null = null;
 	private currentQrAscii: string | null = null;
 	private reconnectTimeout: NodeJS.Timeout | null = null;
 	private intentionalDisconnect = false;
@@ -140,8 +141,9 @@ export class WhatsAppClient extends EventEmitter implements WhatsAppClientView {
 		return this.status === "connected" && this.sock !== null;
 	}
 
-	getQrCode() {
-		return { raw: this.currentQr, ascii: this.currentQrAscii };
+	/** The live socket, or null when not connected — the precondition for both send methods. */
+	private readySock(): WASocket | null {
+		return this.isConnected() ? this.sock : null;
 	}
 
 	// ── Connection lifecycle ────────────────────────────────────────────────
@@ -206,7 +208,6 @@ export class WhatsAppClient extends EventEmitter implements WhatsAppClientView {
 		const { connection, lastDisconnect, qr } = update;
 
 		if (qr) {
-			this.currentQr = qr;
 			qrcode.generate(qr, { small: true }, (ascii) => {
 				this.currentQrAscii = ascii;
 				this.setStatus("qr_ready");
@@ -215,7 +216,6 @@ export class WhatsAppClient extends EventEmitter implements WhatsAppClientView {
 		}
 
 		if (connection === "open") {
-			this.currentQr = null;
 			this.currentQrAscii = null;
 			this.userJid = this.sock?.user?.id ?? null;
 			this.userLid = this.sock?.user?.lid ?? null;
@@ -281,7 +281,7 @@ export class WhatsAppClient extends EventEmitter implements WhatsAppClientView {
 	private rememberMessage(id: string, message: proto.IMessage): void {
 		if (!id) return;
 		this.messageStore.set(id, message);
-		if (this.messageStore.size > MESSAGE_STORE_LIMIT) {
+		if (this.messageStore.size > RECENT_MESSAGE_LIMIT) {
 			const oldest = this.messageStore.keys().next().value;
 			if (oldest) this.messageStore.delete(oldest);
 		}
@@ -290,35 +290,32 @@ export class WhatsAppClient extends EventEmitter implements WhatsAppClientView {
 	// ── Outgoing messages (self-only) ───────────────────────────────────────
 
 	async sendTextMessage(text: string): Promise<SendResult> {
-		if (!this.isConnected() || !this.sock) return { success: false, error: NOT_CONNECTED_ERROR };
+		const sock = this.readySock();
+		if (!sock) return { success: false, error: NOT_CONNECTED_ERROR };
 
-		try {
-			// Being connected implies userJid is known: this guard is for the type, not a real case.
-			const jid = selfJid(this.userJid);
-			if (!jid) return { success: false, error: NOT_CONNECTED_ERROR };
-
-			const result = await this.sock.sendMessage(jid, { text }, { messageId: this.nextMessageId() });
-			this.rememberMessage(result?.key?.id ?? "", result?.message ?? undefined);
-			return { success: true, id: result?.key?.id };
-		} catch (err: any) {
-			return { success: false, error: err?.message || String(err) };
-		}
+		return this.dispatch(sock, { text });
 	}
 
 	async sendMediaMessage(filePath: string, caption?: string): Promise<SendResult> {
-		if (!this.isConnected() || !this.sock) return { success: false, error: NOT_CONNECTED_ERROR };
+		const sock = this.readySock();
+		if (!sock) return { success: false, error: NOT_CONNECTED_ERROR };
 
 		const resolvedPath = path.resolve(filePath);
 		if (!fs.existsSync(resolvedPath)) {
 			return { success: false, error: `File not found at path: ${resolvedPath}` };
 		}
 
+		return this.dispatch(sock, buildMediaContent(resolvedPath, caption));
+	}
+
+	/** Address the self JID, send one content object, keep it for retries and echo suppression. */
+	private async dispatch(sock: WASocket, content: Record<string, unknown>): Promise<SendResult> {
 		try {
+			// A live socket implies userJid is known: this guard is for the type, not a real case.
 			const jid = selfJid(this.userJid);
 			if (!jid) return { success: false, error: NOT_CONNECTED_ERROR };
 
-			const content = buildMediaContent(resolvedPath, caption);
-			const result = await this.sock.sendMessage(jid, content as any, { messageId: this.nextMessageId() });
+			const result = await sock.sendMessage(jid, content as any, { messageId: this.nextMessageId() });
 			this.rememberMessage(result?.key?.id ?? "", result?.message ?? undefined);
 			return { success: true, id: result?.key?.id };
 		} catch (err: any) {
@@ -329,6 +326,10 @@ export class WhatsAppClient extends EventEmitter implements WhatsAppClientView {
 	private nextMessageId(): string {
 		const messageId = generateMessageIDV2(this.sock?.user?.id);
 		this.sentMessageIds.add(messageId);
+		if (this.sentMessageIds.size > RECENT_MESSAGE_LIMIT) {
+			const oldest = this.sentMessageIds.values().next().value;
+			if (oldest) this.sentMessageIds.delete(oldest);
+		}
 		return messageId;
 	}
 
