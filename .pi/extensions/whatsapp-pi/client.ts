@@ -179,8 +179,12 @@ export class WhatsAppClient extends EventEmitter implements WhatsAppClientView {
 			});
 		} catch (err) {
 			this.setStatus("disconnected");
-			this.emit("error", err instanceof Error ? err : new Error(String(err)));
+			// Reconnect before emitting: an "error" event with no listener throws, which would skip
+			// the retry scheduled below (that is how a failed connect silently stopped retrying).
 			if (!this.intentionalDisconnect) this.scheduleReconnect();
+			if (this.listenerCount("error") > 0) {
+				this.emit("error", err instanceof Error ? err : new Error(String(err)));
+			}
 		}
 	}
 

@@ -235,6 +235,8 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 
 	client.on("statusChange", () => updateStatus());
 
+	client.on("error", (err: Error) => safeNotify(`WhatsApp error: ${err.message}`, "error"));
+
 	client.on("qr", (qr) => {
 		if (qr === lastQrShown) return;
 		lastQrShown = qr;
