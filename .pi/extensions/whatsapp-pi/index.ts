@@ -41,6 +41,8 @@ const RELAY_MODES: readonly WhatsAppRelayMode[] = ["notify", "auto", "off"];
 
 const POST_TRIGGER_PREFIX = "/post ";
 const POST_TEMPLATE_PATH = path.join(import.meta.dirname, "post-template.md");
+// Exact match (after trim) — /approve takes no arguments; the platform is picked in the dialog.
+const APPROVE_TRIGGER = "/approve";
 
 const STATUS_BAR_LABEL: Record<WhatsAppConnectionStatus, { text: string; color: "success" | "warning" } | null> = {
 	connected: null, // label built dynamically from user name/JID
@@ -170,6 +172,17 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 	});
 
 	client.on("message", (msg: IncomingSelfMessage) => {
+		// /approve trigger: dispatches the /approve extension command registered by
+		// facebook-aprove, regardless of relay mode. Only sendUserMessage with
+		// expandPromptTemplates reaches a registerCommand handler — a plain follow-up
+		// would be relayed to the model as text instead (and the model could then
+		// publish through the property-post MCP tools, bypassing the draft gate).
+		if (msg.text?.trim() === APPROVE_TRIGGER) {
+			safeNotify("WA /approve: publishing most recent draft", "info");
+			pi.sendUserMessage(APPROVE_TRIGGER, { expandPromptTemplates: true });
+			return;
+		}
+
 		// /post trigger: fires an agent turn regardless of relay mode, bypassing raw relay.
 		if (msg.text?.startsWith(POST_TRIGGER_PREFIX)) {
 			const note = msg.text.slice(POST_TRIGGER_PREFIX.length).trim();

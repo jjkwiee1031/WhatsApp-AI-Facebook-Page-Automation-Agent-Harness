@@ -9,16 +9,21 @@ WhatsApp → Pi agent → Facebook pipeline for a real estate agent:
 1. Agent messages themselves on WhatsApp (Note-to-Self)
 2. The `whatsapp-pi` Pi extension relays messages into the Pi agent conversation
 3. `/post <note>` generates a property post draft; `/approve` publishes it to the platform you
-   pick (Facebook and Threads both live)
+   pick (Facebook and Threads both live). Both triggers work from the Pi TUI or by sending the
+   text to your WhatsApp Note-to-Self.
 
 ## Layout
 
 - `.pi/extensions/whatsapp-pi/` — WhatsApp↔Pi bridge (Baileys)
   - `index.ts` — orchestration: `whatsapp_send` tool, `/whatsapp` commands, relay modes
-    (notify/auto/off), `/post` trigger, status bar, libsignal noise filter
+    (notify/auto/off), `/post` and `/approve` triggers, status bar, libsignal noise filter
   - `client.ts` — Baileys socket manager + pure JID/text/media helpers; self-only policy
   - `components.ts` — TUI QR pairing modal
-  - `post-template.md` — prompt template injected on `/post` (has `{NOTE}` slot)
+  - `post-template.md` — thin pointer injected on `/post` (has `{NOTE}` slot): spawn the drafting
+    subagent, forward its reply verbatim, fall back to drafting yourself
+- `.pi/agents/property-draft.md` — the drafting role: post conventions, output contract and the
+  `DRAFT` + `<<<END OF DRAFT>>>` wrapper. `tools: read, bash`, `spawning: false`,
+  `session-mode: standalone`, `auto-exit: true`, no `model` (inherits the parent's)
 - `.pi/extensions/facebook-aprove/` — `/approve` slash command; archives the last `DRAFT`
   whatsapp_send call to `draft/YYYY-MM-DD/`, asks which platform to use, then publishes via
   `src/facebook.js` or `src/threads.js` (no LLM turn)
@@ -35,11 +40,13 @@ WhatsApp → Pi agent → Facebook pipeline for a real estate agent:
 ## Flow
 
 ```
-WhatsApp (Note-to-Self)                    Pi TUI
-────────────────────────                   ──────
-/post <note>  ──► extension triggers turn ─► agent drafts post
-              ◄── draft sent back          │
-                                           ▼
+WhatsApp (Note-to-Self)                    Pi TUI / main agent
+────────────────────────                   ─────────────────────
+/post <note>  ──► extension trigger ─┬─► spawn property-draft subagent (child pane)
+                                     │        └─ draft text back (parent unchanged)
+                                     ▼
+              ◄── parent forwards ── whatsapp_send(to: "me", ...) verbatim
+                                           │
               /approve ─► pick platform ─┬─► Facebook: src/facebook.js ─► Graph API ─► Page feed
                                          └─► Threads: src/threads.js ─► Threads API ─► profile
                      + archives draft ─► draft/YYYY-MM-DD/draft-<date>-<time>.md
@@ -53,10 +60,31 @@ WhatsApp (Note-to-Self)                    Pi TUI
 - Sending/receiving is hard-restricted to the user's own Note-to-Self chat.
 - Never open a second Baileys connection on `.pi/whatsapp_auth` while pi is running —
   concurrent `saveCreds` corrupts `creds.json` (this broke persistence once; see progress.md).
+- The **main agent must do the `whatsapp_send`**, never the drafting child. `/approve` finds the
+  draft by scanning the *parent's* session branch for the `whatsapp_send` tool call; a child's call
+  lands in the child's own session and is invisible to it. The child also cannot send: it runs
+  `pi --session … --model … --thinking …` with no `--whatsapp` flag, and Baileys auto-connects only
+  behind that flag — so no second connection touches `.pi/whatsapp_auth/`.
+- The child's reply is the whole WhatsApp message. The parent forwards it **verbatim**; an edit
+  that breaks the marker fails safe — `/approve` refuses to publish rather than publishing a
+  mangled draft. The child has `read`/`bash` only, so it cannot send or publish on its own.
+- The draft header line is `DRAFT — reply /approve to publish`. A plain-text "approve" is *not* the
+  trigger: it reaches the model, which must not publish (the MCP publishers exist, so the template
+  says so explicitly). Only `/approve` dispatches the command.
 - `/approve` requires the last `whatsapp_send` call to start with `DRAFT` **and** contain the
   explicit end marker `<<<END OF DRAFT>>>`; the body between the header line and the marker is
   what gets published. Anything after the marker (e.g. ambiguity notes) is excluded, so casual
   WhatsApp chatting after a draft can no longer confuse it.
+- A WhatsApp message that is exactly `/approve` (trimmed) dispatches the `/approve`
+  **registerCommand** handler instead of being relayed to the model. Only
+  `pi.sendUserMessage(text, { expandPromptTemplates: true })` reaches command handlers
+  (`dist/core/agent-session.js:1627` dispatches before model validation, `:1910` sets the flag);
+  `pi.sendMessage(..., { deliverAs: "followUp" })` — the path used for every other incoming
+  message — never does. An intercepted `/approve` adds nothing to the transcript and runs no LLM
+  turn. Don't "simplify" this back to a plain follow-up: the relayed text reaches the model, which
+  has the `property-post` MCP tools and could publish without the draft gate.
+- Triggering `/approve` from WhatsApp opens the platform dialog in the Pi TUI — it blocks until
+  someone picks there. Be at the terminal (or pass a platform as an argument, not yet supported).
 - `/approve` archives every accepted draft to `draft/<date>/` before publishing; a save failure is
   non-fatal (notify + continue). `draft/` is gitignored.
 - Threads is a **two-step** Meta API flow against `graph.threads.com` (or `graph.threads.net`),

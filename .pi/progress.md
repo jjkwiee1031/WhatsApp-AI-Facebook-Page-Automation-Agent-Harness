@@ -1,5 +1,156 @@
 # Progress Log — whatsapp-property
 
+## 2026-12-03 — Drafting delegated to the `property-draft` subagent
+
+**Goal:** the main agent orchestrates instead of writing copy. `/post` now spawns a drafting child and
+relays its text.
+
+**Design constraint (drove everything):** `/approve` finds the draft by scanning the **parent's**
+session branch for a `whatsapp_send` tool call (`facebook-aprove/index.ts:35`). A child's send lands
+in the child's own session → invisible. The child also *cannot* send: it launches as
+`pi --session … --model … --thinking …` (no `--whatsapp`, `maestro/adapters/pi/launch.ts:838`) and
+Baileys auto-connects only behind that flag (`whatsapp-pi/index.ts:399`) — so no second connection on
+`.pi/whatsapp_auth/`, no `creds.json` corruption. **⇒ child writes text, parent does the
+`whatsapp_send`.**
+
+**Shipped:**
+- `.pi/agents/property-draft.md` (new project role): conventions + output contract moved out of
+  `post-template.md`, which is now a thin pointer (spawn → forward verbatim → self-draft fallback).
+  `tools: read, bash`, `spawning: false`, `session-mode: standalone`, `auto-exit: true`,
+  `thinking: medium`, no `model` → inherits the parent's. No send/publish tool reachable by the child
+  (`--tools` allowlist).
+- Draft header line is now `DRAFT — reply /approve to publish` — a plain-text "approve" is not the
+  trigger; the template explicitly forbids publishing via the MCP tools.
+- Failure is fail-safe: if the marker does not survive the parent's relay, `/approve` refuses rather
+  than publishing something mangled.
+
+**Verification — round 1** (3 children, the 2026-02-13 note, deepseek-v4.1-flash:free, 20/21/28s):
+header+marker+trailer 3/3, verbatim labels 3/3, disclaimer 3/3, zero banned phrases (scarcity,
+market claims, "walking distance"), body 851/868/894 (band 800–1200), hook 54 chars 3/3,
+hashtags identical 6-tag set 3/3 — **and that last one was the bug.**
+
+**Defect D1 — the hashtag cap contradicted the policy** (inherited from the old template, not
+introduced by this change): "3–6 tags" vs an ordered policy yielding 3 fixed + up to 5 note
+features = up to 8. Supplied features were silently dropped (`#LRTConnected`, `#3BedroomCondo`);
+child 1 said so in its own trailer. All three runs emitted the same 6 tags, which is exactly why
+2026-02-13 logged "identical 3/3" as a pass — the cap was masking the conflict, not solving it.
+Fix: `3–8`, "include every one that applies, never drop a supplied feature", plus an explicit
+"a note supplying all five yields 8 tags".
+
+**Verification — round 2** (3 fresh children): 8 tags incl. `#LRTConnected` + `#3BedroomCondo` 3/3,
+body 829/836/846, all other axes still 3/3. D1 closed.
+
+**Defect D2 — the length rule was unverifiable.** The role demanded a real count; round 1 children
+reported none or a wrong one (claimed 930, actual 894). Round 2 children all reported a number,
+and the deltas were **systematic, not random**: +36, +38, +38, +36 vs a defined slice — a definition
+mismatch with no way for the reader to tell. Reverted: the child no longer reports a count; the
+parent counts the body itself and flags a mismatch/out-of-band length **without editing the draft**.
+`tools: read, bash` stays because the child still needs `wc -c` to *hit* the band.
+
+Also closed in round 2: child 1 emitted bare bullets (`• Near LRT`) where the convention says
+`• Label: value` (1/3 drift) → rule now says every bullet carries a label and a value.
+
+**Integration test (the gate, not a re-implementation):** all 6 collected child drafts replayed
+through the real `extractLastDraft` with a `subagent` tool call *and* the later `whatsapp_send` in the
+branch → 6/6 ACCEPTED, extracted body byte-identical to the source, 0 accidental publishes. A
+`subagent` call whose *task argument* contained a `DRAFT`+marker block is ignored (lookup matches
+`name === "whatsapp_send"` only), so a note quoting the marker cannot spoof a draft.
+
+**Not verified live:** a real WhatsApp `/post` → child → relay → `/approve` → publish round trip
+(needs the paired phone). Costs: one extra pi process per note (~20–35s), WhatsApp reply now waits on
+the child.
+
+
+## 2026-12-03 — `/approve` over WhatsApp (trigger, not just TUI)
+
+**Problem:** `/approve` only worked from the Pi TUI. Typing `/approve` in Note-to-Self did nothing —
+`registerCommand` handlers are dispatched *only* by `session.prompt()` with
+`expandPromptTemplates: true` (`dist/core/agent-session.js:1627`, before model/API-key validation at
+`:1690`). Every incoming WhatsApp message travels `pi.sendMessage(..., { deliverAs: "followUp" })`
+(`whatsapp-pi/index.ts`), which is a *custom* message straight to the model — it never reaches the
+command dispatcher. So the text `/approve` was relayed to the LLM, which has the `property-post`
+MCP tools and could have published **without** the `DRAFT` + `<<<END OF DRAFT>>>` gate, the archive,
+or the platform pick. `/post` worked only because whatsapp-pi hard-codes that prefix and injects its
+own template.
+
+**Fix:** `.pi/extensions/whatsapp-pi/index.ts` — a `msg.text?.trim() === "/approve"` branch (above
+the `/post` branch, before relay) calls
+`pi.sendUserMessage("/approve", { expandPromptTemplates: true })` and returns. That is the one path
+into the registered command, and it costs no LLM turn: dispatch returns "handled" before
+`_startRun`, so nothing is appended to the transcript.
+
+**Verified (SDK probe, both directions):** a `DefaultResourceLoader` session with a factory
+registering a throwaway `probetest` command —
+`api.sendUserMessage("/probetest hello", { expandPromptTemplates: true })` → handler fired with
+`args: "hello"` and `ctx.ui.select` present, **0 agent runs**;
+same call **without** `expandPromptTemplates` → handler not fired (control). Not verified live: a
+real WhatsApp round trip (needs a paired phone) — the intercept is 4 lines and the dispatch
+mechanism is the part that was in question.
+
+**Known limit:** the platform dialog still opens in the Pi TUI, so an approval sent from WhatsApp
+blocks until someone is at the terminal. Passing a platform (`/approve threads`) is the obvious
+next step if that bites.
+
+Docs updated: `README.md`, `.pi/handsoff.md`, `.pi/skills/property-post/SKILL.md`,
+`.pi/extensions/whatsapp-pi/README.md`.
+
+## 2026-02-13 — Draft conventions pinned in post-template.md (consistency test)
+
+Ran a variance test: three standalone pi children, identical prompt (read `post-template.md` +
+`property-post` skill, note = "Modern 3BR condo at KLCC, 1200 sqft, fully furnished, high floor,
+asking RM850k, near LRT, foreigner-friendly"), Facebook-length, no send/publish.
+
+**Stable:** header line, `<<<END OF DRAFT>>>` marker and trailing ambiguity note in 3/3 (so
+`/approve` accepts all three); section order; `1,200 sq ft` / `RM850,000` normalization; all 8 note
+facts present; no invented structured attributes.
+
+**Unstable:** body 1,089–1,466 chars (±17%); hashtag sets 8/10/11 with only 4 tags common to all
+three (pairwise overlap 4/14, 6/15, 7/12); section labels and emoji varied ("📍 Property Details"
+vs emoji-per-field vs "📐 Property details"); CTA wording differed in all three; only 1/3 emitted
+the owner-verification disclaimer.
+
+**Accuracy risk:** all three stretched "near LRT" into "walking distance"/"just minutes", and two
+added unsupplied market claims ("proven rental demand", "units are the first to go", "won't sit
+long", "most liquid property markets"). The skill's "do not invent facts" held for structured
+fields but leaked into marketing filler.
+
+Fix (user's call: template, not skill): `post-template.md` now pins the shape — exact labels, a
+hook ≤70 chars, `📍 Property Details` / `✨ Highlights` / `📲 Interested?` verbatim, the
+verification line verbatim, an ordered hashtag policy (location → city-property →
+type-for-sale → note features by precedence), a 800–1,200 char band, and a traceability rule that
+keeps unsupplied details and market/scarcity claims out. `property-post/SKILL.md` step 2 now points
+at the template instead of restating a shape, so the template stays the single source of truth.
+
+Re-ran the identical 3-way test twice to measure the fix (same note, same model, fresh sessions):
+
+| axis | unpinned | after pinning | after 2 fixes |
+| --- | --- | --- | --- |
+| verbatim labels | 1/3 | 3/3 | 3/3 |
+| verification disclaimer | 1/3 | 3/3 | 3/3 |
+| unsupplied claims | 10 hits in 3 runs | 0 | 0 |
+| hashtags | 10/8/11, 4 common of 16 | 6/6/6, 5 of 7 common | identical in 3/3 |
+
+> **Superseded in part (2026-12-03).** The "identical in 3/3" hashtag result was produced under a
+> `3–6 tag` cap that conflicted with the ordered policy (3 fixed + up to 5 note features = up to 8),
+> so supplied features like `#LRTConnected` and `#3BedroomCondo` were being dropped consistently.
+> The cap is now `3–8` in `.pi/agents/property-draft.md`. The other axes in this table still hold.
+| body chars | 1089/1170/1466 | 779/823/950 | 911/956/808 |
+
+The middle round exposed two defects in the new rules, both fixed: `#<Location>Property` was
+ambiguous (literal `#KLCCProperty` vs the example `#KualaLumpurProperty` — runs split 2:1), now
+`#<City>Property` spelled out as the city, not the district; and children *estimated* body length
+(779 while claiming 813, 950 while claiming 984), so the template now demands a real count
+(`printf %s "$body" | wc -c`, aim ~900).
+
+Round 3 passed every criterion: all three bodies in band (808–956, 148-char spread), labels and
+disclaimer verbatim, zero unsupplied claims, and byte-identical hashtag lines across all three runs.
+Residual variance is prose only — hook wording (47–53 chars) and one run's soft filler ("prime KLCC
+address", "elevated views over the city", "well-appointed living space") that the rules do not yet
+cover.
+
+Also found during the run: the Threads and Facebook tokens had both expired (Graph `190`), so
+`/approve` fails on both platforms until long-lived tokens are issued.
+
 ## 2026-02-13 — .env cleanup: dead LLM/daemon vars removed
 
 `.env` still carried leftovers from the pre-refactor standalone-LLM design: `AI_PROVIDER`,

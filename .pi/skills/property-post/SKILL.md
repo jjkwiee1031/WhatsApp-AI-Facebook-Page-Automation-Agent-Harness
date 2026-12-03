@@ -5,13 +5,13 @@ description: WhatsApp → Pi → social property posts for real estate agents. T
 
 # Property Post Agent
 
-This skill helps you create professional posts for real estate agents by transforming property notes (arriving via the WhatsApp pi extension) into engaging drafts, which the human publishes with `/approve` to the connected Facebook Page.
+This skill helps you create professional posts for real estate agents by transforming property notes (arriving via the WhatsApp pi extension) into engaging drafts. A dedicated `property-draft` subagent writes the copy; the human publishes with `/approve` to the connected Facebook Page.
 
 ## Architecture
 
 - **WhatsApp transport**: handled by the pi extension `.pi/extensions/whatsapp-pi/` — incoming "Note to Self" messages are injected into the conversation; outgoing replies use the `whatsapp_send` tool. No daemon, CLI, or WhatsApp MCP tools exist anymore.
-- **AI copywriting**: you (the pi agent) write the post directly in-conversation. No external LLM API is called.
-- **Publishing**: the `/approve` extension command (`.pi/extensions/facebook-aprove/`) reads the last draft from the session and calls `src/facebook.js` (or `src/threads.js`) directly. A `property-post` MCP server also exists (`mcp-server/index.js`, configured in `.pi/mcp.json`) exposing the same calls for explicit agent use.
+- **AI copywriting**: the `property-draft` subagent (`.pi/agents/property-draft.md`) writes the draft in a bounded, read-only child session. No external LLM API is called. The main agent only relays the child's text — it must not rewrite it.
+- **Publishing**: the `/approve` extension command (`.pi/extensions/facebook-aprove/`) reads the last draft from the session and calls `src/facebook.js` (or `src/threads.js`) directly. Triggered from the Pi TUI, or by an exact `/approve` sent to WhatsApp Note-to-Self (dispatched by the whatsapp-pi extension, no LLM turn either way). A `property-post` MCP server also exists (`mcp-server/index.js`, configured in `.pi/mcp.json`) exposing the same calls for explicit agent use.
 
 **You do not publish.** Your job stops at the draft; the human approves it.
 
@@ -25,9 +25,9 @@ This skill helps you create professional posts for real estate agents by transfo
 ## Workflow
 
 1. A property note arrives from WhatsApp (relayed into your conversation by the extension, e.g. `/post Modern 3BR condo at KLCC, 1200 sqft, RM850k`).
-2. Write a structured post draft: hook → property details → call to action → hashtags. Respect the ~2200-char limit and Facebook formatting conventions.
-3. Send the draft back over WhatsApp with `whatsapp_send(to: "me", …)`, using the `DRAFT` header line and the closing `<<<END OF DRAFT>>>` marker. Do not publish.
-4. Stop. The human runs `/approve` in the Pi TUI, picks the platform, and the draft is archived to `draft/YYYY-MM-DD/` and published. Report nothing until asked.
+2. Delegate the draft: spawn the `property-draft` subagent (`.pi/agents/property-draft.md`) with the note verbatim — that role owns the shape, the exact labels, the hashtag policy and the 800–1,200-char band. One child per note, then end your turn; its reply arrives as a new message.
+3. Forward that reply over WhatsApp **verbatim** with `whatsapp_send(to: "me", ...)` — it already includes the `DRAFT` header line, the body and the closing `<<<END OF DRAFT>>>` marker. Edit nothing. If the child could not start or returned no marker, write the draft yourself against `.pi/agents/property-draft.md` and say so. Do not publish.
+4. Stop. The human approves: `/approve` in the Pi TUI **or** by sending `/approve` to the WhatsApp Note-to-Self (the extension dispatches the same command). They pick the platform, the draft is archived to `draft/YYYY-MM-DD/` and published. Report nothing until asked.
 
 ## Setup
 

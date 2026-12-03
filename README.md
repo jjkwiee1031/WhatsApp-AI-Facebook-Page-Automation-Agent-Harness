@@ -7,25 +7,49 @@
 A lean pipeline with a mandatory human approval gate:
 
 1. **WhatsApp transport** — a pi extension (`.pi/extensions/whatsapp-pi/`) owns the Baileys connection. Incoming "Note to Self" messages are relayed into the agent conversation (triggering a turn), and the agent replies via the `whatsapp_send` tool. There is no daemon, no CLI, no WhatsApp MCP tools.
-2. **Drafting** — the agent is the copywriter. `/post <note>` from WhatsApp injects `post-template.md`, and the agent returns a **draft** (hook → details → CTA → hashtags) over WhatsApp. Nothing is published at this stage.
-3. **Publishing** — `/approve` in the Pi TUI looks up the last draft in the session, asks which platform to use, and calls the matching publisher in `src/` directly (no LLM turn). Facebook and Threads are both live.
+2. **Drafting** — the agent is the orchestrator, not the copywriter. `/post <note>` from WhatsApp spawns the `property-draft` subagent (`.pi/agents/property-draft.md`), which owns the post conventions and returns the complete WhatsApp message (header line, body, `<<<END OF DRAFT>>>`). The main agent forwards it verbatim. Nothing is published at this stage.
+3. **Publishing** — `/approve` looks up the last draft in the session, asks which platform to use, and calls the matching publisher in `src/` directly (no LLM turn). Facebook and Threads are both live. Run it in the Pi TUI, or send `/approve` to your Note-to-Self — the WhatsApp extension dispatches the same command.
 
 ```
 /post Modern 3BR condo at KLCC, 1200 sqft, fully furnished, asking RM850k
-   └─► agent writes draft ─► whatsapp_send DRAFT … <<<END OF DRAFT>>>
-        └─► /approve ─► pick platform ─┬─► src/facebook.js ─► Graph API ─► Page feed
-                                       └─► src/threads.js ─► Threads API ─► profile
+   └─► main agent ─► spawn property-draft subagent ─► draft text back
+        └─► parent forwards verbatim ─► whatsapp_send DRAFT ... <<<END OF DRAFT>>>
+             └─► /approve ─► pick platform ─┬─► src/facebook.js ─► Graph API ─► Page feed
+                                            └─► src/threads.js ─► Threads API ─► profile
 ```
 
 `/approve` only accepts a `whatsapp_send` message that starts with `DRAFT` **and** contains the
 `<<<END OF DRAFT>>>` marker; the published body is what sits between the header line and the
 marker. Casual WhatsApp chatter can therefore never be published by accident.
 
+## Delegation convention
+
+**Prefer a subagent for any bounded, self-contained job.** The main agent's context is the shared
+resource, so it orchestrates rather than does: drafting copy is the `property-draft` role's job,
+not something to write inline. Keep this true for new work in this project — publish, review and
+generate through a named role rather than expanding the main conversation.
+
+- Roles live in `.pi/agents/<name>.md`; the filename stem is the launch name
+  (`agent: "property-draft"`). List them with `subagents_list`, or `/subagent list`.
+- A role's **frontmatter** is the enforced part: `tools` becomes Pi's `--tools` allowlist,
+  `spawning: false` denies the child every spawning tool, `session-mode`/`auto-exit`/`thinking`/`model`
+  set the child's launch. A child inherits the parent's model only when `model` is omitted.
+- A role's **body** becomes the child's appended system prompt (`system-prompt: append`). The main
+  agent never reads it — only the harness does. Keep the body in the child's voice ("you write…"),
+  not as instructions to the parent.
+- The main agent must do the `whatsapp_send`, never the child: `/approve` looks for the tool call in
+  the **parent's** session branch, and the child runs with no `--whatsapp` flag, so it has no
+  WhatsApp connection at all.
+- Spawning is **requested in prose** (`post-template.md`), not enforced in code — an extension cannot
+  spawn a subagent, only a tool call can. That is why the template keeps a self-draft fallback.
+
 ## Layout
 
 ```
 .pi/extensions/whatsapp-pi/     WhatsApp extension (Baileys connection, QR pairing, message relay,
-                                whatsapp_send tool, /post trigger, post-template.md)
+                                whatsapp_send tool, /post and /approve triggers,
+                                post-template.md pointer)
+.pi/agents/property-draft.md    Drafting subagent: post conventions + output contract (read/bash only)
 .pi/extensions/facebook-aprove/ /approve command: draft lookup, draft archive, platform choice, publish
 .pi/skills/property-post/       Agent-facing post conventions
 .pi/skills/meta-guideline/      Meta Pages API reference for the agent
@@ -51,8 +75,8 @@ WhatsApp pairing: run `/whatsapp qr` inside pi and scan with the phone. Credenti
 | Step | Where | What happens |
 |---|---|---|
 | 1 | WhatsApp Note-to-Self | Send `/post <property note>` |
-| 2 | Pi agent | Writes the draft, sends it back with `whatsapp_send(to: "me", …)` |
-| 3 | Pi TUI | `/approve` — archives the draft to `draft/`, then asks Facebook or Threads |
+| 2 | Pi agent + subagent | The main agent spawns `property-draft`; the child returns the draft; the parent relays it with `whatsapp_send(to: "me", ...)` |
+| 3 | Pi TUI or WhatsApp Note-to-Self | `/approve` — archives the draft to `draft/`, then asks Facebook or Threads |
 | 4 | `src/facebook.js` / `src/threads.js` | `POST /{PAGE_ID}/feed` on the Graph API, or Threads container + `threads_publish` |
 
 ## MCP Tools
@@ -72,7 +96,7 @@ Available to the agent as an alternative path to API publishing:
 |---|---|
 | Language | JavaScript (Node.js ≥ 18, ES modules) |
 | WhatsApp transport | pi extension + `@whiskeysockets/baileys` |
-| Agent | pi coding agent (LLM does the copywriting) |
+| Agent | pi coding agent (main agent orchestrates; the `property-draft` subagent writes the copy) |
 | Publishing | Meta Graph API via `src/facebook.js` (MCP wrapper: `mcp-server/index.js`) |
 | Threads publishing | Threads API via `src/threads.js` (container → `threads_publish`, 500-char limit) |
 | Storage | Filesystem only (`.pi/whatsapp_auth/` for session creds, `draft/` for archived drafts) |
