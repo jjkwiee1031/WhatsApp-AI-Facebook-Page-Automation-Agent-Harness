@@ -15,6 +15,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type, type Static } from "typebox";
 import { WhatsAppClient, type IncomingSelfMessage, type WhatsAppConnectionStatus } from "./client.ts";
 import { WhatsAppStatusComponent } from "./components.ts";
+import { approveLastDraft } from "./approve.ts";
 
 // ── libsignal TUI noise suppression ─────────────────────────────────────────
 
@@ -172,14 +173,19 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 	});
 
 	client.on("message", (msg: IncomingSelfMessage) => {
-		// /approve trigger: dispatches the /approve extension command registered by
-		// facebook-aprove, regardless of relay mode. Only sendUserMessage with
-		// expandPromptTemplates reaches a registerCommand handler — a plain follow-up
-		// would be relayed to the model as text instead (and the model could then
-		// publish through the property-post MCP tools, bypassing the draft gate).
+		// /approve trigger: calls the publish flow directly, like /post. Dispatching the
+		// slash command here (pi.sendUserMessage with expandPromptTemplates) never reached
+		// the handler, so the trigger is a plain function call on the live context.
 		if (msg.text?.trim() === APPROVE_TRIGGER) {
+			const ctx = getSafeContext();
+			if (!ctx) {
+				safeNotify("WA /approve: no active session context — run /whatsapp connect first", "error");
+				return;
+			}
 			safeNotify("WA /approve: publishing most recent draft", "info");
-			pi.sendUserMessage(APPROVE_TRIGGER, { expandPromptTemplates: true });
+			void approveLastDraft(ctx).catch((err: any) =>
+				safeNotify(`WA /approve failed: ${err?.message ?? err}`, "error"),
+			);
 			return;
 		}
 
@@ -275,6 +281,16 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 		description: "Incoming WhatsApp self-message relay behavior: notify, auto, off",
 		type: "string",
 		default: "notify",
+	});
+
+	// ── /approve slash command ──
+	// Same flow as the WhatsApp `/approve` trigger above (TUI entry point).
+
+	pi.registerCommand("approve", {
+		description: "Publish the last property post draft to the chosen platform (usage: /approve)",
+		handler: async (_args, ctx) => {
+			await approveLastDraft(ctx);
+		},
 	});
 
 	// ── /whatsapp slash command ──

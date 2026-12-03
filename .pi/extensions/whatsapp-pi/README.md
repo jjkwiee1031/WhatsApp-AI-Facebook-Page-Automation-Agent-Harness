@@ -11,8 +11,8 @@ This extension integrates WhatsApp with the Pi agent framework using the [Whiske
 - **Live Status Indicator**: Real-time status in Pi footer/status bar (`[WA: connected]`, `[WA: connecting]`, `[WA: scan QR]`).
 - **Incoming Note to Self Relaying**:
   - `/post <note>`: bypasses relay, injects `post-template.md` into the conversation and fires a turn.
-  - `/approve`: bypasses relay and dispatches the `/approve` extension command (draft archive +
-    publish) with no LLM turn. Any other text follows the relay mode below.
+  - `/approve`: bypasses relay and runs `approveLastDraft(ctx)` from `approve.ts` directly
+    (draft archive + publish) with no LLM turn. Any other text follows the relay mode below.
   - `notify`: Displays toast/notifications for incoming self-notes without interrupting.
   - `auto`: Feeds incoming "Note to Self" messages directly into the Pi agent context to execute tasks remotely.
   - `off`: Ignores incoming messages silently.

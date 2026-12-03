@@ -11,7 +11,7 @@ This skill helps you create professional posts for real estate agents by transfo
 
 - **WhatsApp transport**: handled by the pi extension `.pi/extensions/whatsapp-pi/` — incoming "Note to Self" messages are injected into the conversation; outgoing replies use the `whatsapp_send` tool. No daemon, CLI, or WhatsApp MCP tools exist anymore.
 - **AI copywriting**: the `property-draft` subagent (`.pi/agents/property-draft.md`) writes the draft in a bounded, read-only child session. No external LLM API is called. The main agent only relays the child's text — it must not rewrite it.
-- **Publishing**: the `/approve` extension command (`.pi/extensions/facebook-aprove/`) reads the last draft from the session and calls `src/facebook.js` (or `src/threads.js`) directly. Triggered from the Pi TUI, or by an exact `/approve` sent to WhatsApp Note-to-Self (dispatched by the whatsapp-pi extension, no LLM turn either way). A `property-post` MCP server also exists (`mcp-server/index.js`, configured in `.pi/mcp.json`) exposing the same calls for explicit agent use.
+- **Publishing**: the `/approve` flow (`.pi/extensions/whatsapp-pi/approve.ts`, registered as the `/approve` slash command in the same extension) reads the last draft from the session and calls `src/facebook.js` (or `src/threads.js`) directly. Triggered from the Pi TUI, or by an exact `/approve` sent to WhatsApp Note-to-Self — the whatsapp-pi extension calls `approveLastDraft(ctx)` itself, exactly like `/post`, so no LLM turn either way. A `property-post` MCP server also exists (`mcp-server/index.js`, configured in `.pi/mcp.json`) exposing the same calls for explicit agent use.
 
 **You do not publish.** Your job stops at the draft; the human approves it.
 

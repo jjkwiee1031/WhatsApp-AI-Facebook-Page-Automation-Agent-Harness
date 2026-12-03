@@ -8,7 +8,7 @@ A lean pipeline with a mandatory human approval gate:
 
 1. **WhatsApp transport** — a pi extension (`.pi/extensions/whatsapp-pi/`) owns the Baileys connection. Incoming "Note to Self" messages are relayed into the agent conversation (triggering a turn), and the agent replies via the `whatsapp_send` tool. There is no daemon, no CLI, no WhatsApp MCP tools.
 2. **Drafting** — the agent is the orchestrator, not the copywriter. `/post <note>` from WhatsApp spawns the `property-draft` subagent (`.pi/agents/property-draft.md`), which owns the post conventions and returns the complete WhatsApp message (header line, body, `<<<END OF DRAFT>>>`). The main agent forwards it verbatim. Nothing is published at this stage.
-3. **Publishing** — `/approve` looks up the last draft in the session, asks which platform to use, and calls the matching publisher in `src/` directly (no LLM turn). Facebook and Threads are both live. Run it in the Pi TUI, or send `/approve` to your Note-to-Self — the WhatsApp extension dispatches the same command.
+3. **Publishing** — `/approve` looks up the last draft in the session, asks which platform to use, and calls the matching publisher in `src/` directly (no LLM turn). Facebook and Threads are both live. Run it in the Pi TUI, or send `/approve` to your Note-to-Self — the WhatsApp extension calls the same `approveLastDraft()` directly.
 
 ```
 /post Modern 3BR condo at KLCC, 1200 sqft, fully furnished, asking RM850k
@@ -47,10 +47,9 @@ generate through a named role rather than expanding the main conversation.
 
 ```
 .pi/extensions/whatsapp-pi/     WhatsApp extension (Baileys connection, QR pairing, message relay,
-                                whatsapp_send tool, /post and /approve triggers,
-                                post-template.md pointer)
+                                whatsapp_send tool, /post and /approve triggers, /approve
+                                command, post-template.md pointer, approve.ts publish flow)
 .pi/agents/property-draft.md    Drafting subagent: post conventions + output contract (read/bash only)
-.pi/extensions/facebook-aprove/ /approve command: draft lookup, draft archive, platform choice, publish
 .pi/skills/property-post/       Agent-facing post conventions
 .pi/skills/meta-guideline/      Meta Pages API reference for the agent
 .pi/mcp.json                    Registers the property-post MCP server

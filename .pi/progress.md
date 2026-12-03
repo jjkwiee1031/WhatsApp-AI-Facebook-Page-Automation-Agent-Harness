@@ -1,5 +1,56 @@
 # Progress Log — whatsapp-property
 
+## 2026-12-03 — WhatsApp `/approve` calls the flow directly (`whatsapp-pi/approve.ts`)
+
+**Bug:** sending `/approve` to Note-to-Self did nothing. The handler in `whatsapp-pi/index.ts`
+re-dispatched the slash command (`pi.sendUserMessage("/approve", { expandPromptTemplates: true })`),
+which is supposed to reach `_tryExecuteExtensionCommand` (`dist/core/agent-session.js:1640`) but never
+produced the draft archive or the platform dialog, and any error inside it was swallowed by
+`emitError` and invisible on the WhatsApp side.
+
+**Fix:** the publish flow moved out of the command into **`.pi/extensions/whatsapp-pi/approve.ts`**
+(`extractLastDraft`, `saveDraftToMarkdown`, `selectPlatform`, exported `approveLastDraft(ctx)`).
+The WhatsApp trigger now calls `approveLastDraft(ctx)` directly — same shape as `/post`: message
+handler → function, no prompt round-trip — and `.catch()`es into a WhatsApp-visible notify.
+`.pi/extensions/facebook-aprove/index.ts` is now a thin `registerCommand("approve")` wrapper over
+the same function, so TUI and WhatsApp can't drift. Context type is
+`Pick<ExtensionContext, "ui" | "sessionManager">`, which both the command ctx and the live
+session ctx satisfy.
+
+**Verified:** `--experimental-strip-types --check` on all three extension files + `node --check` on
+`src/`. Behaviour exercised with a fake ctx (branch containing a `whatsapp_send` DRAFT + end marker):
+marker-less chatter and empty history → `null`; full flow → archived to
+`draft/YYYY-MM-DD/draft-*.md`, notified, published and the real Threads OAuth failure surfaced as
+`❌ Threads publish failed: … (code 190/0, OAuthException)` — which is also the new
+`formatGraphError` output. Test files removed afterwards.
+
+**Follow-up:** `/approve` had only that one caller left, so `.pi/extensions/facebook-aprove/` was
+deleted and its `registerCommand("approve")` moved into `whatsapp-pi/index.ts` (4 lines over
+`approveLastDraft`). One extension owns the flow; TUI `/approve` still exists, WhatsApp `/approve`
+now calls the function directly.
+
+## 2026-12-03 — Graph errors are strings; “OAuthException” diagnosed
+
+**Bug report:** `/approve` on Facebook printed `❌ Facebook publish failed: [object Object] ... OAuth exception`.
+
+**Root cause:** nothing in the code — an **expired** page token. Shell env and the `mcp-server` procs
+still carried a token whose `debug_token` said *“Session has expired on Wed 02-Dec-26 02:00:00 PST”*
+(code 190 / subcode 463). `.env` had been refreshed 40 min **after** pi started, and `src/config.js`
+reads `.env` once at import (`override: true`, so ambient vars no longer shadow it) — the running pi
+process kept publishing with the token captured at startup. Re-running `/approve` or reloading the
+session never re-reads `.env`; only restarting pi (which respawns the MCP server) does. Verify a token
+with `GET /debug_token`; a short-lived PAGE token has an `expires_at` minutes-to-hours out.
+
+**Shipped:** `src/graph-error.js` — `formatGraphError()` flattens `error.response.data.error` to
+`"<message> (code <code>/<subcode>, <type>)"`, used by all five failure paths in `src/facebook.js`
+(feed post, photo upload, page info) and `src/threads.js` (replacing its private `apiError`).
+`/approve` and the MCP tools now surface the reason instead of `[object Object]`.
+
+**Verified:** `node --check` on the three files; unit-shaped calls for object/`Error`/string inputs;
+end-to-end with a bad token (`.env` moved aside, env vars supplied, `.env` restored and `cmp`-checked
+identical) → `{"success":false,"error":"Malformed access token (code 190, OAuthException)"}`.
+A live publish with the valid token succeeded earlier the same day (`1301541209713849_122126906313504689`).
+
 ## 2026-12-03 — Drafting delegated to the `property-draft` subagent
 
 **Goal:** the main agent orchestrates instead of writing copy. `/post` now spawns a drafting child and

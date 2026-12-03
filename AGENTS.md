@@ -19,7 +19,7 @@ and bugs: [`.pi/progress.md`](.pi/progress.md). Meta API references:
 - `/whatsapp connect` in pi — pair the phone (QR); `/whatsapp disconnect` to stop.
 - `/approve` in the pi TUI — archive the last draft, pick platform, publish. No LLM turn.
 - Syntax gates: `node --check src/*.js mcp-server/index.js` and
-  `node --experimental-strip-types --check .pi/extensions/facebook-aprove/index.ts`.
+  `node --experimental-strip-types --check .pi/extensions/whatsapp-pi/index.ts .pi/extensions/whatsapp-pi/approve.ts`.
 
 ## Where things live
 
@@ -28,7 +28,8 @@ and bugs: [`.pi/progress.md`](.pi/progress.md). Meta API references:
 - `src/config.js` — the only place `.env` is read; add new vars here.
 - `mcp-server/index.js` — MCP tools (`post_to_facebook`, `upload_photo`, `facebook_page_info`, `post_to_threads`).
 - `.pi/extensions/whatsapp-pi/` — WhatsApp transport (Baileys) and the `whatsapp_send` tool.
-- `.pi/extensions/facebook-aprove/` — the `/approve` command.
+- `.pi/extensions/whatsapp-pi/approve.ts` — the `/approve` publish flow, registered as both
+  the `/approve` slash command and the WhatsApp `/approve` trigger.
 - `.pi/skills/` — agent-facing conventions (`property-post`, `meta-guideline`).
 - `draft/YYYY-MM-DD/` — archived drafts, gitignored.
 
@@ -46,7 +47,11 @@ and bugs: [`.pi/progress.md`](.pi/progress.md). Meta API references:
   not `graph.facebook.com`. Image posts need a public `image_url`; video needs container-status
   polling and is not implemented.
 - Both publishers return `{ success, postId }` or `{ success: false, error }`. Graph API errors
-  arrive as objects, so TUI notifications can render `[object Object]` — read the console log.
+  are objects; `src/graph-error.js` flattens them to `"<message> (code <code>/<subcode>, <type>)"`,
+  so `error` is always a readable string (an expired token reads as `code 190/463, OAuthException`).
+- `src/config.js` reads `.env` **once per process**. A token refreshed in `.env` only reaches
+  `/approve` and the MCP server after pi restarts; check a token with `GET /debug_token`
+  (`type`, `is_valid`, `expires_at`) before blaming the code.
 
 ## Keeping docs honest
 

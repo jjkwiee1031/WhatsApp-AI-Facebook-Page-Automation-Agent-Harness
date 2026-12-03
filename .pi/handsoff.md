@@ -21,12 +21,12 @@ WhatsApp → Pi agent → Facebook pipeline for a real estate agent:
   - `components.ts` — TUI QR pairing modal
   - `post-template.md` — thin pointer injected on `/post` (has `{NOTE}` slot): spawn the drafting
     subagent, forward its reply verbatim, fall back to drafting yourself
+  - `approve.ts` — the `/approve` publish flow (draft lookup, archive to `draft/YYYY-MM-DD/`,
+    platform dialog, publish via `src/`) as a plain exported function; the WhatsApp `/approve`
+    trigger calls `approveLastDraft(ctx)` directly
 - `.pi/agents/property-draft.md` — the drafting role: post conventions, output contract and the
   `DRAFT` + `<<<END OF DRAFT>>>` wrapper. `tools: read, bash`, `spawning: false`,
   `session-mode: standalone`, `auto-exit: true`, no `model` (inherits the parent's)
-- `.pi/extensions/facebook-aprove/` — `/approve` slash command; archives the last `DRAFT`
-  whatsapp_send call to `draft/YYYY-MM-DD/`, asks which platform to use, then publishes via
-  `src/facebook.js` or `src/threads.js` (no LLM turn)
 - `src/facebook.js` — Graph API client (feed post, photo upload, page info)
 - `src/threads.js` — Threads API client: two-step publish (create container → `threads_publish`),
   text (500-char hard limit, rejected not truncated) or image via public `image_url`
@@ -97,8 +97,11 @@ WhatsApp (Note-to-Self)                    Pi TUI / main agent
   need a public `image_url` (no third-party upload endpoint); video is not supported by this client
   (it requires polling the container status first). Profile cap: 250 published posts per rolling 24h.
 - Both publishers return `{ success, postId }` or `{ success: false, error }`; Graph API errors come
-  back as objects, so `/approve`'s `❌ ... failed:` notify can render "[object Object]" — read the
-  console log for details.
+  back as objects and are flattened by `src/graph-error.js` to
+  `"<message> (code <code>/<subcode>, <type>)"`, so `/approve`'s `❌ ... failed:` notify shows the
+  real cause (e.g. `code 190/463, OAuthException` for an expired token).
+- `.env` is read once per process (`src/config.js`, `override: true`). Editing `.env` does **not**
+  affect a running pi process or its spawned `mcp-server` — restart pi after rotating a token.
 - Publishing requires `.env` with `FACEBOOK_PAGE_ID` + `FACEBOOK_ACCESS_TOKEN`
   (pages_manage_posts permission), and for Threads `THREADS_USER_ID` + `THREADS_ACCESS_TOKEN`.
 - `.env` is minimal on purpose: Facebook, Threads, `NODE_ENV`. The old `AI_PROVIDER` / `GEMINI_*` /
