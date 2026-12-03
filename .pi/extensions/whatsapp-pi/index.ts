@@ -195,14 +195,18 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 		} catch {}
 	}
 
+	/** The extension's one outgoing text path: tag it, then write into the Note-to-Self chat. */
+	function sendToSelf(text: string) {
+		return client.sendTextMessage(markAgent(text));
+	}
+
 	/** Send a message back over WhatsApp (Note-to-Self only), or fall back to a TUI notify. */
 	function waSay(text: string): void {
 		if (!client.isConnected()) {
 			safeNotify(text, "warning");
 			return;
 		}
-		void client
-			.sendTextMessage("me", markAgent(text))
+		void sendToSelf(text)
 			.then((r) => {
 				if (!r.success) safeNotify(`WhatsApp reply failed: ${r.error}`, "warning");
 			})
@@ -338,7 +342,7 @@ export default function whatsappExtension(pi: ExtensionAPI): void {
 				return textResult("media message", r);
 			}
 
-			const r = await client.sendTextMessage(markAgent(params.message));
+			const r = await sendToSelf(params.message);
 			// The draft just went out: close the /post loop with the approval syntax.
 			if (r.success && params.message.includes(DRAFT_END_MARKER)) {
 				waSay(DRAFT_READY_NOTICE);
