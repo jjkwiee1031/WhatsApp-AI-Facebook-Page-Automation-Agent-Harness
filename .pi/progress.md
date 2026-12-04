@@ -504,3 +504,22 @@ Facebook Graph API `POST /{PAGE_ID}/feed` with `.env` page token.
    and use `remoteJidAlt` as fallback.
 3. `cleanAuthDir()` swallows errors silently — check the dir contents when
    verifying logout/clear, don't trust the notify message alone.
+
+## 2026-12-04 — Chore: scrub personal identifiers from the repo
+
+**Why:** a real phone number (and the account LID) sat in a code comment and in a
+debug transcript in this file — `client.ts` JID example and the LID-JID bug entry above.
+
+**What changed:** both literals replaced with placeholders (`<number>`, `<device>`,
+`<my-lid>`). No logic touched: `jidToNumber`/`isSelfChat` are unchanged, only example text.
+The number had already been pushed to the public remote, so history was rewritten too
+(`git filter-repo --replace-text`) and `main` force-pushed. **Commit hashes before this
+entry are therefore not the same as any older clone's** — re-clone rather than pull.
+
+**Verified:**
+- `git cat-file --batch-all-objects --batch | grep <number>` → 0 matches locally
+- every commit in every ref grepped for both identifiers → no hits
+- pre/post trees diffed (temp clone of a pre-rewrite bundle) → only the two placeholder
+  lines differ, so the rewrite dropped no work
+- `node --experimental-strip-types --check .pi/extensions/whatsapp-pi/client.ts` → OK
+- old SHAs are still fetchable from GitHub by URL (unreferenced objects); accepted as-is
