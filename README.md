@@ -2,6 +2,44 @@
 
 > WhatsApp → Pi extension → social publishing pipeline for real estate agents.
 
+## Walkthrough (screenshots)
+
+<!-- Placeholders: drop your images in `screenshot/` with the filenames below, then replace each
+     "(placeholder)" line with its commented-out markdown image tag. -->
+
+End-to-end run, four frames:
+
+| # | Frame | Shows | File |
+|---|---|---|---|
+| 1 | WhatsApp — incoming | `/post <property note>` note sent to Note-to-Self, then `⏳ Generating draft for: …` | `screenshot/01-whatsapp-note.png` |
+| 2 | WhatsApp — draft | `[AI] DRAFT …` message ending in `<<<END OF DRAFT>>>`, plus `/approve facebook` reply | `screenshot/02-whatsapp-draft-approve.png` |
+| 3 | Facebook Page | The published property post on the Page feed | `screenshot/03-facebook-post.png` |
+| 4 | Threads | The same draft published to the Threads profile | `screenshot/04-threads-post.png` |
+
+### 1. WhatsApp — the note and the draft request
+
+<!-- ![WhatsApp note-to-self: /post command and 'Generating draft' reply](screenshot/01-whatsapp-note.png) -->
+
+> _[screenshot placeholder: WhatsApp Note-to-Self — `/post` note in, `⏳ Generating draft for: …` out]_
+
+### 2. WhatsApp — the draft and the approval
+
+<!-- ![WhatsApp note-to-self: DRAFT message with END OF DRAFT marker, then /approve facebook](screenshot/02-whatsapp-draft-approve.png) -->
+
+> _[screenshot placeholder: WhatsApp Note-to-Self — `[AI] DRAFT …` + `<<<END OF DRAFT>>>` and `/approve facebook`]_
+
+### 3. Facebook — published post
+
+<!-- ![The property post live on the Facebook Page feed](screenshot/03-facebook-post.png) -->
+
+> _[screenshot placeholder: the published post on the Facebook Page feed]_
+
+### 4. Threads — published post
+
+<!-- ![The same property post live on the Threads profile](screenshot/04-threads-post.png) -->
+
+> _[screenshot placeholder: the published post on the Threads profile]_
+
 ## Summary
 
 A lean pipeline with a mandatory human approval gate:
