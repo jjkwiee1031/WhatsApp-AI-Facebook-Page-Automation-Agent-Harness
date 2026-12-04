@@ -17,28 +17,20 @@ End-to-end run, four frames:
 | 4 | Threads | The same draft published to the Threads profile | `screenshot/04-threads-post.png` |
 
 ### 1. WhatsApp — the note and the draft request
+<img width="736" height="806" alt="Screenshot 2026-12-04 163340" src="https://github.com/user-attachments/assets/10a34f6b-91d9-4158-a8c5-11af5e31226c" />
 
-<!-- ![WhatsApp note-to-self: /post command and 'Generating draft' reply](screenshot/01-whatsapp-note.png) -->
-
-> _[screenshot placeholder: WhatsApp Note-to-Self — `/post` note in, `⏳ Generating draft for: …` out]_
 
 ### 2. WhatsApp — the draft and the approval
+<img width="722" height="161" alt="Screenshot 2026-12-04 163425" src="https://github.com/user-attachments/assets/a52211ab-b7e4-42d6-90e5-10b5513391f6" />
 
-<!-- ![WhatsApp note-to-self: DRAFT message with END OF DRAFT marker, then /approve facebook](screenshot/02-whatsapp-draft-approve.png) -->
-
-> _[screenshot placeholder: WhatsApp Note-to-Self — `[AI] DRAFT …` + `<<<END OF DRAFT>>>` and `/approve facebook`]_
 
 ### 3. Facebook — published post
+<img width="747" height="667" alt="Screenshot 2026-12-04 163540" src="https://github.com/user-attachments/assets/d709baf7-4f8b-4408-88d6-15f26ebf4e4f" />
 
-<!-- ![The property post live on the Facebook Page feed](screenshot/03-facebook-post.png) -->
-
-> _[screenshot placeholder: the published post on the Facebook Page feed]_
 
 ### 4. Threads — published post
+<img width="770" height="512" alt="Screenshot 2026-12-04 164337" src="https://github.com/user-attachments/assets/aa7e0817-e7d2-4162-bb7b-fe479c315cc5" />
 
-<!-- ![The same property post live on the Threads profile](screenshot/04-threads-post.png) -->
-
-> _[screenshot placeholder: the published post on the Threads profile]_
 
 ## Summary
 
